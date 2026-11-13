@@ -10,6 +10,10 @@ closeout; a progress update is not a stopping point. Reuse authorization already
 given. Stop when user input is essential, an explicit limit is reached, or an
 external blocker leaves no useful independent step.
 
+Before reporting completed implementation, release or cleanup, follow
+`/Users/valentinbarko/.codex/agent-instructions/workflows/RESOURCE_CLOSEOUT.md`.
+Report functional delivery and verified resource cleanup as separate outcomes.
+
 For work at risk of context compaction, keep a brief checkpoint of decisions,
 completed/remaining steps, checks, and blockers in the existing journal or outside
 tracked source. Narrow follow-ups preserve settled decisions unless new evidence

@@ -9,7 +9,7 @@
     },
     {
       "source": "config/agent-instructions/WORKFLOWS.md",
-      "source_sha256": "ac61b3f60fee40057c3abb7a89645e3ccc285bbfd13f9ac21a85f0224e4bb7fc",
+      "source_sha256": "2f667cdceeb907fa7db87213dae01f9baf571ab9b984e7b9cf0a8b6f043d8179",
       "target": "/Users/valentinbarko/.codex/agent-instructions/WORKFLOWS.md",
       "expected_sha256": null
     },
@@ -228,6 +228,36 @@
       "source_sha256": "1308be447fe72f520eeaa9d097fea103df1fe7a8fc9127be22a0d3863eb52657",
       "target": "/Users/valentinbarko/.codex/AGENTS.md",
       "expected_sha256": "3587aeaabb7b6c5c61b33bfc3ae2dceede1233d9db1698b920ba4bde8291563c"
+    },
+    {
+      "source": "scripts/task-workspace.py",
+      "source_sha256": "1bc4c348f17e0ed8d17f0751b20207893cf631c42170ed65fa62615cda95d87f",
+      "target": "/Users/valentinbarko/.codex/tools/task-workspace.py",
+      "expected_sha256": "42f2671db2c74f51eecf0261c13dc2dc9ec46caa632802f573acd7c72d245a90"
+    },
+    {
+      "source": "scripts/lib/task-workspace.sh",
+      "source_sha256": "94e27fbdeec268b5bd708b449948538dfece917f4ab926c18f492a3a43e24245",
+      "target": "/Users/valentinbarko/WORK/telovporiadke/scripts/lib/task-workspace.sh",
+      "expected_sha256": "97f25a9cac9526efd349bb842b763515cda4b676f7f08949571f00a7a2eeeca8"
+    },
+    {
+      "source": "scripts/lib/task-workspace.sh",
+      "source_sha256": "94e27fbdeec268b5bd708b449948538dfece917f4ab926c18f492a3a43e24245",
+      "target": "/Users/valentinbarko/WORK/trenervkarmane/scripts/lib/task-workspace.sh",
+      "expected_sha256": "97f25a9cac9526efd349bb842b763515cda4b676f7f08949571f00a7a2eeeca8"
+    },
+    {
+      "source": "scripts/lib/task-workspace.sh",
+      "source_sha256": "94e27fbdeec268b5bd708b449948538dfece917f4ab926c18f492a3a43e24245",
+      "target": "/Users/valentinbarko/WORK/gde-moi-klienty/scripts/lib/task-workspace.sh",
+      "expected_sha256": "97f25a9cac9526efd349bb842b763515cda4b676f7f08949571f00a7a2eeeca8"
+    },
+    {
+      "source": "config/agent-instructions/workflows/RESOURCE_CLOSEOUT.md",
+      "target": "/Users/valentinbarko/.codex/agent-instructions/workflows/RESOURCE_CLOSEOUT.md",
+      "expected_sha256": null,
+      "source_sha256": "1d2e7bf605427e5c23a48eee86452894784d4f851fee1101cc11553b3d314681"
     }
   ]
 }
