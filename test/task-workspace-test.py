@@ -71,6 +71,12 @@ class WorkspaceTest(unittest.TestCase):
         bundle = path / 'app.app/assets/node_modules'
         bundle.mkdir(parents=True)
         (bundle / 'payload.bin').write_bytes(b'bundled data must stay')
+        xcframework = path / 'Foo.xcframework'
+        slice_root = xcframework / 'ios-arm64/Foo.framework'
+        slice_root.mkdir(parents=True)
+        (xcframework / 'Info.plist').write_bytes(b'needed xcframework root metadata')
+        (slice_root / 'Foo').write_bytes(b'needed xcframework slice binary')
+        (path / 'expo-prebuild.tar.gz').write_bytes(b'needed Expo prebuild archive')
         (path / 'release.keystore').write_bytes(b'needed key')
         os.chmod(path / 'release.keystore', 0o600)
         attribute = 'com.example.task-workspace' if sys.platform == 'darwin' else 'user.task-workspace'
@@ -83,6 +89,8 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(stat_mode(receipt), 0o600)
         entries = data['caches']['ios/export-release']['entries']
         self.assertIn('app.app/assets/node_modules/payload.bin', entries)
+        self.assertIn('Foo.xcframework/Info.plist', entries)
+        self.assertIn('expo-prebuild.tar.gz', entries)
         destination = receipt.parent / hashlib_sha('ios/export-release')
         self.assertEqual((destination / 'release.keystore').read_bytes(), b'needed key')
         self.assertEqual(stat_mode(destination / 'release.keystore'), 0o600)
@@ -96,6 +104,12 @@ class WorkspaceTest(unittest.TestCase):
         self.assertEqual(len(result['removed']), 1, result)
         self.assertFalse(path.exists())
         self.assertEqual((destination / 'app.dSYM/Contents/Resources/DWARF/app').read_bytes(), b'release symbols')
+        self.assertEqual((destination / 'Foo.xcframework/Info.plist').read_bytes(),
+                         b'needed xcframework root metadata')
+        self.assertEqual((destination / 'Foo.xcframework/ios-arm64/Foo.framework/Foo').read_bytes(),
+                         b'needed xcframework slice binary')
+        self.assertEqual((destination / 'expo-prebuild.tar.gz').read_bytes(),
+                         b'needed Expo prebuild archive')
 
     def test_changed_source_or_new_artifact_invalidates_receipt(self):
         for change in ['source', 'new']:

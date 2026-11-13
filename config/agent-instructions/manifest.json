@@ -231,7 +231,7 @@
     },
     {
       "source": "scripts/task-workspace.py",
-      "source_sha256": "1bc4c348f17e0ed8d17f0751b20207893cf631c42170ed65fa62615cda95d87f",
+      "source_sha256": "c01a8d34d1c13756719a6188ef34a54e1c09dca9b8688fedb9b8327adcdddaab",
       "target": "/Users/valentinbarko/.codex/tools/task-workspace.py",
       "expected_sha256": "42f2671db2c74f51eecf0261c13dc2dc9ec46caa632802f573acd7c72d245a90"
     },

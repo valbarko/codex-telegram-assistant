@@ -20,9 +20,9 @@ import uuid
 
 MARKER = '.codex-task-build.json'
 GIB = 1024 ** 3
-IMPORTANT_SUFFIXES = ('.xcarchive', '.dsym', '.app', '.framework', '.xctest', '.xcresult', '.ipa', '.apk', '.aab', '.apks',
+IMPORTANT_SUFFIXES = ('.xcarchive', '.dsym', '.app', '.framework', '.xcframework', '.xctest', '.xcresult', '.ipa', '.apk', '.aab', '.apks',
                       '.keystore', '.jks', '.p12', '.pem', '.mobileprovision',
-                      '.bcsymbolmap')
+                      '.bcsymbolmap', '.tar.gz', '.tgz', '.zip', '.aar')
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 EXPORT_RESERVE_BYTES = 30 * GIB
 MAX_RECEIPT_BYTES = 16 * 1024 * 1024
