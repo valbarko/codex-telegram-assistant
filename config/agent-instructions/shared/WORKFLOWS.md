@@ -57,15 +57,20 @@ Finish the local tail after merge/production smoke unless work is protected or
 the owner asks to keep it. Establish evidence in order:
 
 1. The PR is merged, or the owner explicitly abandoned the task.
-2. `origin/main` contains the work by ancestry or patch equivalence; for example,
-   `git cherry` has no `+` task commits.
+2. Prove the inspected HEAD is in fresh `origin/main` by ancestry or exact
+   merged-PR head identity plus merge-commit ancestry. `git cherry` and patch
+   IDs are advisory; they omit merge resolution and whitespace-sensitive
+   differences. Apply the same proof to the actual deployed SHA for shipped work.
 3. If shipped, the project's production status source or safe wrapper confirms
    that the deployed SHA includes the work.
 4. The worktree is clean, or dirty files are explicitly recorded as protected
    follow-up work.
-5. Remove eligible task worktrees through `git worktree remove`; delete the
-   local task branch with safe `git branch -d`. Forced deletion requires
-   merged-PR or patch-equivalence evidence that the contents are preserved.
+5. Follow `/Users/valentinbarko/.codex/agent-instructions/workflows/RESOURCE_CLOSEOUT.md`
+   and use the verified project resource-closeout wrapper. It preserves needed
+   artifacts and rechecks quarantined source identity before deletion. Codex
+   managed copies use supported native archive/handoff actions. Delete a local
+   task branch with safe `git branch -d`; forced deletion requires the same
+   ancestry or exact merged-PR preservation proof above.
 6. Close the usage ledger/task status when the project has a wrapper.
 
 An absent upstream, closed PR, or missing remote branch alone is insufficient

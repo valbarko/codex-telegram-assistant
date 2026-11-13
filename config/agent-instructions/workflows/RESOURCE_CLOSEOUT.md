@@ -7,11 +7,12 @@ report. Report functional delivery and resource cleanup separately.
    active work, open PRs, pending owner-kept release candidates and dirty trees.
    Record completion time for eligible resources; directory mtime is not a task
    completion signal.
-2. Prove the inspected HEAD is in fresh `origin/main` by ancestry, patch
-   equivalence, or the exact head SHA of a merged PR whose merge commit is in
-   main. For shipped work, apply the same check against the actual production
-   SHA. A changed HEAD invalidates the plan. A closed unmerged PR or absent
-   remote branch is insufficient.
+2. Prove the inspected HEAD is in fresh `origin/main` by ancestry or the exact
+   head SHA of a merged PR whose merge commit is in main. For shipped work,
+   apply the same check against the actual production SHA. `git cherry` and
+   patch IDs are advisory: they omit merge resolution and whitespace-sensitive
+   differences. A changed HEAD invalidates the plan. A closed unmerged PR or
+   absent remote branch is insufficient.
 3. Check writers, processes, task ownership and chat attachments, then acquire
    existing build/cleanup leases before export. Hold them through verification
    and removal. Use the project resource-closeout wrapper where provided.
@@ -46,3 +47,11 @@ InYourBody's `codex-complete-task.sh` and `codex-close-task.sh` invoke the share
 `codex-resource-closeout.sh` phase after successful functional closeout.
 `codex-worktree-prune.sh` retries completed-task receipts through the same gates.
 `codex-finish-task.sh` closes accounting without authorizing resource deletion.
+
+An older InYourBody checkout may carry wrappers without the resource phase. Require a
+resource result and receipt; do not infer cleanup from the functional wrapper's
+success. In that case, run the installed
+`/Users/valentinbarko/.codex/tools/tvk-resource-closeout.py` with `python3` and
+the task's explicit checkout, HEAD and approved delivery route. This independent
+installation survives project checkout resets and keeps local policy effective
+while the versioned hook changes await integration.

@@ -39,7 +39,7 @@
     },
     {
       "source": "config/agent-instructions/shared/WORKFLOWS.md",
-      "source_sha256": "9979b4a7555fab7eb6f215e2bb7bca5f1c3250fefe4b62e36f291fb227218137",
+      "source_sha256": "ec84c8bc052180e66d4d20bfd1a83a4fd77f2e87e4c367f7e05e40b31cb2d444",
       "target": "/Users/valentinbarko/WORK/valentin-rules/WORKFLOWS.md",
       "expected_sha256": null
     },
@@ -257,7 +257,7 @@
       "source": "config/agent-instructions/workflows/RESOURCE_CLOSEOUT.md",
       "target": "/Users/valentinbarko/.codex/agent-instructions/workflows/RESOURCE_CLOSEOUT.md",
       "expected_sha256": null,
-      "source_sha256": "1d2e7bf605427e5c23a48eee86452894784d4f851fee1101cc11553b3d314681"
+      "source_sha256": "728fb2cb21c10b5e013ed95ce3940639b904043bd7bb796e9f661eeabced7a75"
     }
   ]
 }
