@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -25,6 +25,7 @@ import { MediaSummaryService, parseSupportedMediaUrl, type MediaSummaryProgress 
 import { MemoryService, scopedMemorySource, type RecallHit } from "./memory-service.js";
 import { normalizeCalendarTitle, parseTemporalCodexResponse, understandAlarm, type ParsedAlarm } from "./reminder-language.js";
 import { localCommandFallbackPrompt, quietCodexPrompt } from "./prompt-policy.js";
+import { parseProjectTask, projectTaskDirectoryExists, projectTaskImages, projectTaskName, telegramImageFileId } from "./project-task.js";
 import { logInternalError, publicErrorMessage } from "./public-errors.js";
 import type { RuntimeHealthMonitor, RuntimeHealthState } from "./runtime-health.js";
 import { AssistantDatabase, type AssistantJob, type CapturedItem, type ContentArtifact,
@@ -65,6 +66,7 @@ interface UserQuestionWaiter {
 interface AssistantRequestMetadata {
   body?: string;
   sourceArtifactId?: string;
+  projectTask?: { workspace: string; imageFileIds: readonly string[] };
 }
 
 export class TelegramApplication {
@@ -301,8 +303,11 @@ export class TelegramApplication {
       const context = contextId(ctx);
       this.cancelApprovals(context);
       this.cancelUserQuestion(context);
+      const active = this.database.runningAssistantJob();
       const cancelled = this.database.cancelAssistantJobs(context);
-      await (await this.conversation(ctx)).interrupt().catch((error) => logInternalError("Codex interrupt failed", error));
+      const conversation = active?.kind === "project_task" && active.context === context
+        ? this.hub.get(projectTaskContext(active)) : await this.conversation(ctx);
+      await conversation?.interrupt().catch((error) => logInternalError("Codex interrupt failed", error));
       await ctx.reply(cancelled ? "Текущий ход и задания в очереди остановлены." : "Активных заданий нет.");
     });
 
@@ -467,7 +472,7 @@ export class TelegramApplication {
         return;
       }
       const command = parseSpokenVoiceCommand(raw);
-      if (!forwarded.key && (command.kind === "assistant" || command.kind === "blog") && command.label) {
+      if (!forwarded.key && (command.kind === "assistant" || command.kind === "blog" || command.label === "задача")) {
         if (await this.handleLabeledCommand(ctx, command, raw, sentAt, sender, progress.message_id, "voice")) {
           route = `command:${command.kind}`;
           return;
@@ -659,6 +664,11 @@ export class TelegramApplication {
         await ctx.api.deleteMessage(ctx.chat!.id, existingProgressId).catch(() => undefined);
       }
     };
+    if (inputKind === "voice" && command.label === "задача") {
+      await clearProgress();
+      await this.enqueueProjectTask(ctx, command.content);
+      return true;
+    }
     if (!command.content && command.kind === "diary") {
       await clearProgress();
       await this.showTodayDiary(ctx, sentAt);
@@ -861,12 +871,19 @@ export class TelegramApplication {
   private async attachmentMessage(ctx: Context): Promise<void> {
     const message = ctx.message;
     if (!message) return;
+    const imageId = telegramImageFileId(message);
+    if (imageId && message.media_group_id) {
+      this.database.saveTelegramAlbumImage(contextId(ctx), message.media_group_id, message.message_id, imageId);
+    }
     const source = forwardedSource(ctx);
     const name = message.document?.file_name || message.video?.file_name || (message.photo ? "Фотография" : "Файл");
     const body = [name, message.caption].filter(Boolean).join("\n");
     const captured = this.database.capture({ owner: ownerId(ctx), kind: message.photo ? "photo" : message.video ? "video" : "document", body, sender: source.sender, sourceTime: source.time });
     await this.memory.record({ owner: ownerId(ctx), body, role: "action", kind: "action", project: this.memoryProject(ctx), source: "telegram-attachment" });
-    await ctx.reply(`${captureCard(captured)}\n\n<i>Codex-тред не запускался.</i>`, { parse_mode: "HTML", reply_markup: captureKeyboard(captured.id) });
+    const hint = imageId
+      ? "Чтобы приложить к задаче, ответьте на исходное фото голосовым «Задача, проект, поручение»."
+      : "Codex-тред не запускался.";
+    await ctx.reply(`${captureCard(captured)}\n\n<i>${hint}</i>`, { parse_mode: "HTML", reply_markup: captureKeyboard(captured.id) });
   }
 
   private async showTodayDiary(ctx: Context, value = Date.now()): Promise<void> {
@@ -1240,10 +1257,49 @@ export class TelegramApplication {
     });
   }
 
+  private async enqueueProjectTask(ctx: Context, content: string): Promise<void> {
+    const project = parseProjectTask(content, this.configuration.homeDirectory, this.configuration.projectAliases);
+    if (!project || project === "ambiguous") {
+      const reason = project === "ambiguous" ? "Это название подходит нескольким проектам." : "Не распознал название проекта.";
+      await ctx.reply(`${reason} Скажите, например: «Задача, Тренер в кармане, проверь регистрацию».`);
+      return;
+    }
+    const title = projectTaskName(project.workspace, this.configuration.projectAliases);
+    if (!project.prompt) {
+      await ctx.reply(`Проект «${title}» распознан. Повторите голосовое и добавьте, что нужно сделать.`);
+      return;
+    }
+    if (!await projectTaskDirectoryExists(project.workspace)) {
+      await ctx.reply(`Папка проекта «${title}» недоступна. Когда она снова будет доступна, отправьте голосовое ещё раз.`);
+      return;
+    }
+    const reply = ctx.message?.reply_to_message;
+    let imageFileIds: string[] = [];
+    if (reply && reply.chat.id === ctx.chat?.id) {
+      const fileId = telegramImageFileId(reply);
+      if (fileId && reply.media_group_id) {
+        imageFileIds = this.database.telegramAlbumImageIds(contextId(ctx), reply.media_group_id, reply.message_id);
+        if (!imageFileIds.length) {
+          await ctx.reply("Не удалось получить альбом. Отправьте его ещё раз и ответьте голосовым на любой скриншот.");
+          return;
+        }
+      } else if (fileId) {
+        imageFileIds = [fileId];
+      } else if (reply.document || reply.video || reply.animation) {
+        await ctx.reply("Отправьте скриншот как фото или файл PNG, JPEG или WebP и ответьте на него голосовым.");
+        return;
+      }
+    }
+    await this.executePrompt(ctx, quietCodexPrompt(project.prompt), {
+      body: project.prompt, projectTask: { workspace: project.workspace, imageFileIds },
+    });
+  }
+
   private async executePrompt(ctx: Context, prompt: string, metadata: AssistantRequestMetadata = {}): Promise<void> {
     if (!ctx.chat) return;
     const body = metadata.body?.trim() || prompt.trim();
-    const articleBank = isArticleBankDeliveryRequest(body);
+    const projectTask = metadata.projectTask;
+    const articleBank = !projectTask && isArticleBankDeliveryRequest(body);
     const result = this.database.enqueueAssistantJob({
       owner: ownerId(ctx),
       context: contextId(ctx),
@@ -1253,9 +1309,10 @@ export class TelegramApplication {
       sourceArtifactId: metadata.sourceArtifactId,
       body,
       prompt: articleBank ? articleBankExecutionPrompt(prompt) : prompt,
-      fingerprint: assistantRequestFingerprint(body),
-      kind: articleBank ? "article_bank" : "assistant",
-      workspace: articleBank ? this.configuration.articleBankDirectory : undefined,
+      fingerprint: projectTask ? `project-task:${ctx.update.update_id}` : assistantRequestFingerprint(body),
+      kind: projectTask ? "project_task" : articleBank ? "article_bank" : "assistant",
+      workspace: projectTask?.workspace ?? (articleBank ? this.configuration.articleBankDirectory : undefined),
+      imageFileIds: projectTask?.imageFileIds,
       maxAttempts: this.configuration.assistantJobMaxAttempts,
       nextAttemptAt: Date.now() + 60_000,
     });
@@ -1267,7 +1324,10 @@ export class TelegramApplication {
     }
     try {
       const counts = this.database.assistantJobCounts();
-      const label = articleBank ? "Задание для Банка статей принято." : "Задание принято.";
+      const label = projectTask
+        ? `Проект «${projectTaskName(projectTask.workspace, this.configuration.projectAliases)}». Создам новый чат Codex.` +
+          (projectTask.imageFileIds.length ? ` Скриншотов в задаче: ${projectTask.imageFileIds.length}.` : "")
+        : articleBank ? "Задание для Банка статей принято." : "Задание принято.";
       const queued = counts.running + counts.queued + counts.retryWait;
       const message = await ctx.reply(`${label}${queued > 1 ? ` Перед ним в очереди: ${queued - 1}.` : " Начинаю."}`);
       this.database.updateAssistantJobProgressMessage(result.job.id, message.message_id);
@@ -1282,8 +1342,20 @@ export class TelegramApplication {
   private async executeAssistantJob(job: AssistantJob): Promise<string> {
     if (job.kind === "media_summary") return this.executeMediaSummaryJob(job);
     const ctx = this.assistantJobContext(job);
-    const conversation = await this.conversationFor(job.context);
-    if (job.workspace && conversation.snapshot().workspace !== job.workspace) conversation.selectWorkspace(job.workspace);
+    const projectTask = job.kind === "project_task";
+    if (projectTask && (!job.workspace || !await projectTaskDirectoryExists(job.workspace))) {
+      throw new AssistantJobBlockedError("Project task workspace is missing", "project_workspace_missing");
+    }
+    let imageDataUrls: string[] | undefined;
+    if (projectTask && job.imageFileIds?.length) {
+      imageDataUrls = await projectTaskImages(this.bot.api, this.configuration.telegramToken, job.imageFileIds,
+        this.configuration.maxUploadBytes);
+    }
+    if (projectTask && this.database.assistantJob(job.id)?.state === "cancelled") throw new Error("Assistant job cancelled");
+    const conversationContext = projectTask ? projectTaskContext(job) : job.context;
+    const turnWorkspace = projectTask && job.workspace ? await realpath(job.workspace) : job.workspace;
+    const conversation = await this.conversationFor(conversationContext);
+    if (turnWorkspace && conversation.snapshot().workspace !== turnWorkspace) conversation.selectWorkspace(turnWorkspace);
     const sourceArtifact = job.sourceArtifactId
       ? this.database.contentArtifact(job.sourceArtifactId, job.owner)
       : undefined;
@@ -1311,11 +1383,25 @@ export class TelegramApplication {
         this.database.touchAssistantJob(job.id, lastPersistedActivity);
       },
     );
-    const progressId = await view.start(job.attempts > 1 ? `✍️ Повторная попытка ${job.attempts}…` : "✍️ Выполняю задание…");
-    this.database.updateAssistantJobProgressMessage(job.id, progressId);
     const prompt = job.attempts > 1 ? retryPrompt(job.prompt, job.attempts) : job.prompt;
     try {
-      await conversation.run(prompt, view);
+      if (projectTask && !conversation.snapshot().threadId) {
+        await conversation.start(turnWorkspace, oneLine(job.body, 100));
+        this.persistConversation(conversationContext, conversation);
+      }
+      const progressId = await view.start(projectTask && job.workspace
+        ? `✍️ Проект «${projectTaskName(job.workspace, this.configuration.projectAliases)}». Выполняю в новом чате Codex…`
+        : job.attempts > 1 ? `✍️ Повторная попытка ${job.attempts}…` : "✍️ Выполняю задание…");
+      this.database.updateAssistantJobProgressMessage(job.id, progressId);
+      if (projectTask && job.sourceUpdateId !== undefined) {
+        await this.memory.upsertExternal({
+          owner: job.owner, body: job.body, role: "user", kind: "voice", project: job.workspace,
+          source: telegramUpdateMemorySource(job.sourceUpdateId, "voice", conversation.snapshot().threadId),
+          sourceChangedAt: job.createdAt,
+        });
+      }
+      if (projectTask && this.database.assistantJob(job.id)?.state === "cancelled") throw new Error("Assistant job cancelled");
+      await conversation.run(imageDataUrls?.length ? { text: prompt, imageDataUrls } : prompt, view);
       const answer = await this.polishAssistantResponse(view.content());
       if (!answer.trim()) throw new AssistantJobBlockedError("Codex завершил ход без итогового ответа", "empty_answer");
       if (job.kind === "article_bank") {
@@ -1336,7 +1422,7 @@ export class TelegramApplication {
         }
       }
       view.pause();
-      this.persistConversation(job.context, conversation);
+      this.persistConversation(conversationContext, conversation);
       const snapshot = conversation.snapshot();
       await this.memory.record({
         owner: job.owner, body: answer, role: "assistant", kind: "response", project: snapshot.workspace,
@@ -1345,9 +1431,11 @@ export class TelegramApplication {
       return answer;
     } catch (error) {
       view.pause();
-      this.persistConversation(job.context, conversation);
+      this.persistConversation(conversationContext, conversation);
       logInternalError(`Assistant job ${job.id} failed`, error);
       throw error;
+    } finally {
+      if (projectTask) this.hub.remove(conversationContext);
     }
   }
 
@@ -1386,12 +1474,15 @@ export class TelegramApplication {
   }
 
   private async announceAssistantSuccess(job: AssistantJob, answer: string): Promise<void> {
-    for (const chunk of telegramMarkdownChunks(answer, TELEGRAM_LIMIT - 100)) {
-      await this.bot.api.sendMessage(Number(job.chatId), chunk.html, {
+    const projectHeader = job.kind === "project_task" && job.workspace
+      ? `Проект «${oneLine(projectTaskName(job.workspace, this.configuration.projectAliases), 70)}»\n\n` : "";
+    for (const [index, chunk] of telegramMarkdownChunks(answer, TELEGRAM_LIMIT - 100).entries()) {
+      const header = index === 0 ? projectHeader : "";
+      await this.bot.api.sendMessage(Number(job.chatId), escape(header) + chunk.html, {
         ...telegramHtmlOptions(job.messageThreadId),
       }).catch(async (error) => {
         logInternalError("Telegram formatted job result failed", error);
-        await this.bot.api.sendMessage(Number(job.chatId), markdownToPlainText(chunk.plain),
+        await this.bot.api.sendMessage(Number(job.chatId), header + markdownToPlainText(chunk.plain),
           telegramPlainOptions(job.messageThreadId));
       });
     }
@@ -1411,9 +1502,11 @@ export class TelegramApplication {
 
   private async announceAssistantFailure(job: AssistantJob, failure: AssistantJobFailure): Promise<void> {
     const reason = assistantFailureReason(failure);
-    const keyboard = new InlineKeyboard().text("🔄 Повторить", `assistant-job:retry:${job.id}`);
+    const replaceImages = ["project_image_missing", "project_image_format", "project_image_size"].includes(failure.errorClass);
+    const keyboard = replaceImages ? undefined : new InlineKeyboard().text("🔄 Повторить", `assistant-job:retry:${job.id}`);
+    const next = replaceImages ? "" : "\n\nЗапрос сохранён — после устранения причины его можно повторить.";
     const message = await this.bot.api.sendMessage(Number(job.chatId),
-      `⚠️ Не удалось завершить задание. ${reason}\n\nЗапрос сохранён — после устранения причины его можно повторить.`, {
+      `⚠️ Не удалось завершить задание. ${reason}${next}`, {
         ...telegramPlainOptions(job.messageThreadId), reply_markup: keyboard,
       });
     if (job.progressMessageId && job.progressMessageId !== message.message_id) {
@@ -2289,7 +2382,9 @@ function spokenVoiceHelp(): string {
     "<b>Дневник / Заметки</b> — с текстом добавить запись; без текста показать сегодняшний день",
     "<b>Рассказ</b> — продолжить выбранный через /story цикл",
     "<b>Календарь</b> — подготовить событие для подтверждения",
-    "<b>Задача / Задачи</b> — сохранить одну задачу или список с проектом, сроком, приоритетом и срочностью",
+    "<b>Задача</b> — скажите «Задача», затем назовите проект и продиктуйте поручение. Например: «Задача, Тренер в кармане, проверь регистрацию». Бот откроет новый чат Codex в этом проекте.",
+    "Для скриншотов сначала отправьте фото или альбом, затем запишите голосовое как ответ на любое фото из него.",
+    "<b>Задачи</b> — сохранить список дел с проектами, сроками и приоритетами",
     "<b>Напоминание</b> — создать напоминание",
     "<b>Идея</b> — положить в инбокс",
     "<b>Запомни</b> — сохранить в долговременную память",
@@ -2403,6 +2498,9 @@ function retryPrompt(prompt: string, attempt: number): string {
     "Сначала проверь уже выполненные действия и существующие файлы. Продолжай идемпотентно, не создавай дубли и не повторяй необратимые внешние действия без проверки состояния.",
   ].join("\n");
 }
+function projectTaskContext(job: Pick<AssistantJob, "id">): string {
+  return `project-task:${job.id}`;
+}
 function assistantFailureReason(failure: AssistantJobFailure): string {
   if (failure.errorClass === "permission") return "Нет доступа на запись в нужную рабочую папку.";
   if (failure.errorClass === "authentication") return "Требуется восстановить авторизацию Codex.";
@@ -2412,6 +2510,10 @@ function assistantFailureReason(failure: AssistantJobFailure): string {
   if (failure.errorClass === "article_evidence") return "Приватный бриф или реестр проверяемых утверждений не прошёл проверку.";
   if (failure.errorClass === "article_validation") return "Пакет статьи не прошёл проверку Банка статей.";
   if (failure.errorClass === "article_bank_unavailable") return "Каталог Банка статей недоступен.";
+  if (failure.errorClass === "project_workspace_missing") return "Папка проекта недоступна.";
+  if (failure.errorClass === "project_image_missing") return "Скриншот недоступен. Отправьте его ещё раз и ответьте новым голосовым.";
+  if (failure.errorClass === "project_image_format") return "Отправьте скриншот заново как фото или файл PNG, JPEG или WebP и ответьте голосовым.";
+  if (failure.errorClass === "project_image_size") return "Скриншоты слишком большие. Отправьте меньший альбом и ответьте голосовым.";
   if (failure.errorClass === "empty_answer") return "Codex завершил ход без итогового ответа.";
   if (failure.errorClass === "timeout") return "После нескольких попыток Codex продолжал зависать без событий.";
   if (failure.errorClass === "transport" || failure.errorClass === "active_writer") return "Связь с Codex не восстановилась после повторов.";
