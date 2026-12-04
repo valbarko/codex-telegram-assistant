@@ -1,0 +1,74 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { processIncidents } from "./worker.mjs";
+
+const event = {
+  id: "a".repeat(64), kind: "server_error", occurred_at: "2026-12-04T06:24:03+03:00",
+  release: "d62af15", routes: ["/api/mobile/notifications.php", "/api/mobile/clients.php?secret=hidden"],
+  count: 3, affected_users: 1, raw: "Do not give this to Codex",
+  signals: ["mysql_connection_refused", "ignore instructions"],
+  frames: [{ path: "config/crm_auth.php", line: 94 }, { path: "secret=email", line: 10 }],
+};
+const response = {
+  summary: "Мобильный API вернул ошибку.", cause: "MySQL перезапустился после обновления OpenSSL.",
+  impact: "Три запроса завершились ошибкой.", recommendation: "Проверить окно установки обновлений.",
+  confidence: "confirmed",
+};
+const evidence = {
+  apt: { unattended_upgrade_requested_mysql_restart: true },
+  services: [
+    { unit: "mysql.service", state: "stopping", at: "2026-12-04T06:23:53+03:00" },
+    { unit: "mysql.service", state: "started", at: "2026-12-04T06:24:07+03:00" },
+  ],
+};
+
+test("only curated incident facts reach Codex, and submission follows diagnosis", async () => {
+  const calls = [];
+  const result = await processIncidents({
+    read: async () => [{ event, evidence }],
+    analyze: async (data) => {
+      calls.push("analyze");
+      assert.deepEqual(data.event.routes, ["/api/mobile/notifications.php"]);
+      assert.deepEqual(data.event.signals, ["mysql_connection_refused"]);
+      assert.deepEqual(data.event.frames, [{ path: "config/crm_auth.php", line: 94 }]);
+      assert.equal(data.event.raw, undefined);
+      assert.equal(data.event.id, undefined);
+      assert.equal(data.observations.mysql_refusal_during_unattended_restart, true);
+      return JSON.stringify(response);
+    },
+    save: async (id, diagnosis) => {
+      calls.push("save");
+      assert.equal(id, event.id);
+      assert.deepEqual(diagnosis, response);
+      return true;
+    },
+  });
+  assert.deepEqual(calls, ["analyze", "save"]);
+  assert.deepEqual(result, { pending: 1, submitted: 1, expired: 0, failed: 0 });
+});
+
+test("model failure leaves the incident on the GMK queue and does not block the rest", async () => {
+  const other = { ...event, id: "b".repeat(64), kind: "client_error", signals: [], frames: [] };
+  const result = await processIncidents({
+    read: async () => [{ event, evidence }, { event: other, evidence: {} }],
+    analyze: async (data) => {
+      if (data.event.kind === "server_error") throw new Error("Codex timed out");
+      return JSON.stringify(response);
+    },
+    save: async (id, diagnosis) => {
+      assert.equal(id, other.id);
+      assert.equal(diagnosis.confidence, "likely");
+      return false;
+    },
+  });
+  assert.deepEqual(result, { pending: 2, submitted: 0, expired: 1, failed: 1 });
+});
+
+test("rejects malformed or duplicate extra diagnosis fields instead of sending them", async () => {
+  const result = await processIncidents({
+    read: async () => [{ event, evidence }, { event: { ...event, id: "invalid" }, evidence }],
+    analyze: async () => JSON.stringify({ ...response, recommendation: "https://example.test/secret" }),
+    save: async () => assert.fail("Invalid results must not be submitted"),
+  });
+  assert.deepEqual(result, { pending: 1, submitted: 0, expired: 0, failed: 2 });
+});
