@@ -3,8 +3,7 @@
 The GMK error monitor remains the source of incident groups and the sender of
 owner Telegram alerts. The assistant polls the production analysis queue every
 minute over the owner's existing `gmk-root` SSH alias. No Telegram token or DB
-credentials are configured on the Mac for this worker. The server still sends
-an alert with the available incident facts when the diagnosis deadline expires.
+credentials are configured on the Mac for this worker. The server retains an alert while diagnosis is unavailable.
 
 The installed worker gathers a bounded set of facts from GMK application
 diagnostics and the VPS journal, package and access logs. The model receives
@@ -12,6 +11,10 @@ allow-listed fields and structured observations, not the underlying logs.
 The worker uses an ephemeral, tool-disabled Codex invocation with a read-only
 sandbox. It submits a bounded text diagnosis through the GMK command; command
 execution and Telegram delivery stay outside the model.
+
+The worker also reads the shared project alert mailboxes through the fixed
+root-owned SSH bridge. Each source's final sender waits for an accepted
+diagnosis and delivers through its existing owner-only Telegram route.
 
 ## Owner installation
 

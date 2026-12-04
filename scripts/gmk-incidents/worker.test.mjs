@@ -72,3 +72,31 @@ test("rejects malformed or duplicate extra diagnosis fields instead of sending t
   });
   assert.deepEqual(result, { pending: 1, submitted: 0, expired: 0, failed: 2 });
 });
+
+test("multi-project mailbox submits only diagnosed sanitized evidence to its original source", async () => {
+  const { processProjectAlerts } = await import("./worker.mjs");
+  const calls = [];
+  const result = await processProjectAlerts({
+    read: async () => ({ unavailable_sources: ["other"], incidents: [{
+      mailbox: "tvk-ops", event: { id: event.id, project: "tvk", source: "owner", kind: "runtime",
+        occurred_at: event.occurred_at, signals: ["http_503", "raw_body"], routes: event.routes,
+        facts: { status: 503, token: "hidden", note: "free text is excluded" }, original: "never in model" },
+    }] }),
+    analyze: async (data) => {
+      assert.equal(data.event.project, "tvk");
+      assert.deepEqual(data.event.signals, ["http_503"]);
+      assert.deepEqual(data.observations, { status: 503 });
+      assert.equal(data.event.original, undefined);
+      calls.push("diagnosed");
+      return JSON.stringify(response);
+    },
+    save: async (action, data) => {
+      assert.deepEqual(calls, ["diagnosed"]);
+      assert.equal(action, "submit");
+      assert.equal(data.mailbox, "tvk-ops");
+      assert.equal(data.id, event.id);
+      return { accepted: true };
+    },
+  });
+  assert.deepEqual(result, { pending: 1, submitted: 1, failed: 0, unavailable_sources: ["other"] });
+});
