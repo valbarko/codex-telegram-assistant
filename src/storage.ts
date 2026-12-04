@@ -166,7 +166,7 @@ export interface ContentArtifactDelivery {
 }
 
 export type AssistantJobState = "queued" | "running" | "retry_wait" | "succeeded" | "blocked" | "failed" | "cancelled";
-export type AssistantJobKind = "assistant" | "article_bank" | "media_summary";
+export type AssistantJobKind = "assistant" | "article_bank" | "media_summary" | "project_task";
 
 export interface AssistantJob {
   id: string;
@@ -181,6 +181,7 @@ export interface AssistantJob {
   fingerprint: string;
   kind: AssistantJobKind;
   workspace?: string;
+  imageFileIds?: readonly string[];
   state: AssistantJobState;
   attempts: number;
   maxAttempts: number;
@@ -357,7 +358,7 @@ export class AssistantDatabase {
 
   enqueueAssistantJob(input: Pick<AssistantJob,
     "owner" | "context" | "chatId" | "body" | "prompt" | "fingerprint" | "kind" | "maxAttempts"> &
-    Partial<Pick<AssistantJob, "messageThreadId" | "sourceUpdateId" | "sourceArtifactId" | "workspace" | "nextAttemptAt">>): AssistantJobEnqueueResult {
+    Partial<Pick<AssistantJob, "messageThreadId" | "sourceUpdateId" | "sourceArtifactId" | "workspace" | "nextAttemptAt" | "imageFileIds">>): AssistantJobEnqueueResult {
     const normalized = {
       ...input,
       owner: input.owner.trim(),
@@ -389,16 +390,17 @@ export class AssistantDatabase {
       this.sql.prepare(`INSERT INTO assistant_jobs(
         id,owner,context,chat_id,message_thread_id,source_update_id,source_artifact_id,body,prompt,fingerprint,kind,workspace,state,
         attempts,max_attempts,next_attempt_at,progress_message_id,last_event_at,error_class,error,result,
-        created_at,changed_at,started_at,finished_at,notified_at,article_bank_baseline_json
+        created_at,changed_at,started_at,finished_at,notified_at,article_bank_baseline_json,image_file_ids_json
       ) VALUES(
         @id,@owner,@context,@chatId,@messageThreadId,@sourceUpdateId,@sourceArtifactId,@body,@prompt,@fingerprint,@kind,@workspace,@state,
-        @attempts,@maxAttempts,@nextAttemptAt,NULL,NULL,NULL,NULL,NULL,@createdAt,@changedAt,NULL,NULL,NULL,NULL
+        @attempts,@maxAttempts,@nextAttemptAt,NULL,NULL,NULL,NULL,NULL,@createdAt,@changedAt,NULL,NULL,NULL,NULL,@imageFileIdsJson
       )`).run(nullable({
         ...job,
         messageThreadId: job.messageThreadId,
         sourceUpdateId: job.sourceUpdateId,
         sourceArtifactId: job.sourceArtifactId,
         workspace: job.workspace,
+        imageFileIdsJson: job.imageFileIds?.length ? JSON.stringify(job.imageFileIds) : undefined,
       }));
       return { job, duplicate: false };
     })();
@@ -406,6 +408,18 @@ export class AssistantDatabase {
 
   assistantJob(id: string): AssistantJob | undefined {
     return mapAssistantJob(this.sql.prepare("SELECT * FROM assistant_jobs WHERE id=?").get(id));
+  }
+
+  saveTelegramAlbumImage(context: string, album: string, messageId: number, fileId: string): void {
+    this.sql.prepare(`INSERT OR REPLACE INTO telegram_album_images(context,album,message_id,file_id) VALUES(?,?,?,?)`)
+      .run(context, album, messageId, fileId);
+  }
+
+  telegramAlbumImageIds(context: string, album: string, repliedMessageId: number): string[] {
+    const rows = this.sql.prepare(`SELECT message_id,file_id FROM telegram_album_images
+      WHERE context=? AND album=? ORDER BY message_id`).all(context, album) as { message_id: number; file_id: string }[];
+    if (!rows.some((row) => row.message_id === repliedMessageId)) return [];
+    return rows.map((row) => row.file_id);
   }
 
   ensureAssistantJobArticleBankBaseline(id: string, baseline: string): string {
@@ -987,7 +1001,8 @@ export class AssistantDatabase {
         started_at INTEGER,
         finished_at INTEGER,
         notified_at INTEGER,
-        article_bank_baseline_json TEXT
+        article_bank_baseline_json TEXT,
+        image_file_ids_json TEXT
       );
       CREATE UNIQUE INDEX IF NOT EXISTS assistant_job_source_update ON assistant_jobs(source_update_id)
         WHERE source_update_id IS NOT NULL;
@@ -995,6 +1010,13 @@ export class AssistantDatabase {
         WHERE state IN ('queued','running','retry_wait');
       CREATE INDEX IF NOT EXISTS assistant_job_state_next ON assistant_jobs(state,next_attempt_at,created_at);
       CREATE INDEX IF NOT EXISTS assistant_job_context_state ON assistant_jobs(context,state,changed_at);
+      CREATE TABLE IF NOT EXISTS telegram_album_images(
+        context TEXT NOT NULL,
+        album TEXT NOT NULL,
+        message_id INTEGER NOT NULL,
+        file_id TEXT NOT NULL,
+        PRIMARY KEY(context,album,message_id)
+      );
       CREATE TABLE IF NOT EXISTS media_job_checkpoints(
         job_id TEXT PRIMARY KEY,
         source_url TEXT NOT NULL,
@@ -1066,6 +1088,9 @@ export class AssistantDatabase {
     }
     if (!assistantJobColumns.some((column) => column.name === "article_bank_baseline_json")) {
       this.sql.exec("ALTER TABLE assistant_jobs ADD COLUMN article_bank_baseline_json TEXT");
+    }
+    if (!assistantJobColumns.some((column) => column.name === "image_file_ids_json")) {
+      this.sql.exec("ALTER TABLE assistant_jobs ADD COLUMN image_file_ids_json TEXT");
     }
     this.sql.exec(`CREATE INDEX IF NOT EXISTS assistant_job_source_artifact
       ON assistant_jobs(source_artifact_id) WHERE source_artifact_id IS NOT NULL`);
@@ -1202,6 +1227,7 @@ function mapAssistantJob(row: unknown): AssistantJob | undefined {
     changedAt: Number(r.changed_at), startedAt: num(r.started_at), finishedAt: num(r.finished_at),
     notifiedAt: num(r.notified_at),
     articleBankBaseline: maybe(r.article_bank_baseline_json),
+    imageFileIds: r.image_file_ids_json == null ? undefined : parseStringArray(r.image_file_ids_json),
   };
 }
 
