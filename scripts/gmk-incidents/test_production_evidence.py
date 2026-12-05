@@ -1,6 +1,8 @@
 from datetime import datetime
 import importlib.util
+import json
 from pathlib import Path
+from subprocess import CompletedProcess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -50,6 +52,48 @@ class ProductionEvidenceTest(unittest.TestCase):
             pointer = data.with_name("link")
             pointer.symlink_to(data)
             self.assertEqual(list(evidence.recent_lines(pointer, 256)), [])
+
+    def test_tvk_counts_only_in_window_requests_and_keeps_raw_values_local(self):
+        at = 1796484376
+
+        def entry(ts, host, route, status, duration):
+            return json.dumps({"ts": ts, "status": status, "duration": duration,
+                               "request": {"host": host, "uri": route, "headers": {"Cookie": ["private"]}}})
+
+        result = evidence.tvk_http(at - 10, at + 10, [
+            entry(at - 11, "trenervkarmane.ru", "/api/older.php", 503, 70),
+            entry(at, "trenervkarmane.ru", "/healthz", 200, 0.001),
+            entry(at + 1, "gdeklienty.ru", "/api/unrelated.php", 503, 80),
+            entry(at + 2, "trenervkarmane.ru", "/api/version.php?secret=private", 200, 67.312),
+            entry(at + 3, "www.trenervkarmane.ru", "/api/access_state.php", 503, 4),
+        ])
+        self.assertEqual(result["requests"], 3)
+        self.assertEqual(result["api_5xx"], 1)
+        self.assertEqual(result["api_over_60s"], 1)
+        self.assertEqual(result["api_max_ms"], 67312)
+        self.assertEqual(result["last_slow_api_finished_at"], "2026-12-05T18:26:18+03:00")
+        self.assertNotRegex(json.dumps(result), "version.php|secret|private|Cookie")
+
+    def test_tvk_journal_keeps_signal_context_without_copying_job_or_request_text(self):
+        at = 1796484376
+        units = {name: unit for unit, name in evidence.TVK_JOURNAL_UNITS.items()}
+
+        def entry(service, stamp, message):
+            return json.dumps({"_SYSTEMD_UNIT": units[service], "__REALTIME_TIMESTAMP": stamp * 1_000_000,
+                               "MESSAGE": message})
+
+        lines = [entry("tvk_ci", at - 240, "2026-12-05 15:22:16Z: Running job: private branch"),
+                 entry("monitor", at, "load_1m=8.03 load_5m=5.80 load_15m=3.97 cpus=4 consecutive_high=2"),
+                 entry("monitor", at, "health=200 curl_exit=0 latency_s=0.012 consecutive_failures=0"),
+                 entry("caddy", at + 10, json.dumps({"msg": "aborting with incomplete response",
+                                                    "request": {"host": "trenervkarmane.ru", "uri": "/private"}}))]
+        with patch.object(evidence, "command", return_value=CompletedProcess([], 0, "\n".join(lines).encode())):
+            result = evidence.tvk_journal(at, at - 120, at + 60)
+        self.assertEqual(result["load_samples"][0]["load_1m"], 8.03)
+        self.assertEqual(result["health_samples"][0]["latency_ms"], 12)
+        self.assertEqual(result["workload_activity"][0]["state"], "started")
+        self.assertEqual(result["tvk_incomplete_responses"], 1)
+        self.assertNotIn("private", json.dumps(result))
 
 
 if __name__ == "__main__":
