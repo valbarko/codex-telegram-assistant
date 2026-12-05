@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { processIncidents } from "./worker.mjs";
+import { processIncidents, processProjectAlerts } from "./worker.mjs";
 
 const event = {
   id: "a".repeat(64), kind: "server_error", occurred_at: "2026-12-04T06:24:03+03:00",
@@ -74,7 +74,6 @@ test("rejects malformed or duplicate extra diagnosis fields instead of sending t
 });
 
 test("multi-project mailbox submits only diagnosed sanitized evidence to its original source", async () => {
-  const { processProjectAlerts } = await import("./worker.mjs");
   const calls = [];
   const result = await processProjectAlerts({
     read: async () => ({ unavailable_sources: ["other"], incidents: [{
@@ -99,4 +98,38 @@ test("multi-project mailbox submits only diagnosed sanitized evidence to its ori
     },
   });
   assert.deepEqual(result, { pending: 1, submitted: 1, failed: 0, unavailable_sources: ["other"] });
+});
+
+test("TVK load diagnosis uses exact monitor facts and gathers host evidence before asking Codex", async () => {
+  const alert = { mailbox: "tvk-legacy", event: {
+    id: event.id, project: "tvk", source: "tvk_legacy_alerts", kind: "alert",
+    occurred_at: "2026-12-05T18:26:16+03:00", signals: ["host_health", "host_load"],
+    facts: { load_1m: "8.03", load_5m: "5.80", load_15m: "3.97", cpu_count: 4, threshold: 8,
+      severity: "warning", required_samples: 2, observed_samples: 2 },
+  } };
+  const context = { http: { api_over_10s: 14 }, journal: { tvk_incomplete_responses: 33 } };
+  const calls = [];
+  const result = await processProjectAlerts({
+    read: async () => ({ unavailable_sources: [], incidents: [alert, {
+      ...alert, event: { ...alert.event, id: "b".repeat(64), occurred_at: "2026-12-05T15:40:00Z" },
+    }] }),
+    loadEvidence: async (at) => {
+      calls.push("collect");
+      if (at === "2026-12-05T15:26:16.000Z") return context;
+      throw new Error("Host unavailable");
+    },
+    analyze: async (data) => {
+      calls.push("diagnose");
+      assert.deepEqual(data.observations, { ...alert.event.facts,
+        tvk_load_context: calls.length === 2 ? context : { available: false } });
+      return JSON.stringify(response);
+    },
+    save: async (action, { mailbox }) => {
+      calls.push(action);
+      assert.equal(mailbox, "tvk-legacy");
+      return { accepted: true };
+    },
+  });
+  assert.deepEqual(calls, ["collect", "diagnose", "submit", "collect", "diagnose", "submit"]);
+  assert.equal(result.submitted, 2);
 });

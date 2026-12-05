@@ -16,6 +16,12 @@ The worker also reads the shared project alert mailboxes through the fixed
 root-owned SSH bridge. Each source's final sender waits for an accepted
 diagnosis and delivers through its existing owner-only Telegram route.
 
+For `host_load` in the TVK legacy mailbox, the alert provides load averages,
+CPU count, thresholds and sample counts. The worker collects Netdata peaks,
+monitor and workload timings, and TVK HTTP totals for the incident window up
+to the current time. Codex receives aggregates only. The first diagnosis uses
+the observations available when the worker processes the event.
+
 ## Owner installation
 
 After the GMK release exposes `gmk-incident-analysis.php`, verify the deployed
