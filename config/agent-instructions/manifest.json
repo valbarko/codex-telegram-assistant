@@ -33,13 +33,13 @@
     },
     {
       "source": "config/agent-instructions/shared/CODING_STANDARDS.md",
-      "source_sha256": "6740dfce993c7de22fe34061bf9a7de071b51a32eb9ca36ddca2a880e176dcc3",
+      "source_sha256": "bddec0bdd192dc1d296a518bdfc278755b1a406db1b5fbeb03c11e53977de692",
       "target": "/Users/valentinbarko/WORK/valentin-rules/CODING_STANDARDS.md",
       "expected_sha256": null
     },
     {
       "source": "config/agent-instructions/shared/WORKFLOWS.md",
-      "source_sha256": "9979b4a7555fab7eb6f215e2bb7bca5f1c3250fefe4b62e36f291fb227218137",
+      "source_sha256": "c8ff5bb837511e9f2de2ac8d714d102370ded7a893c3be089dd58d7fb33929ab",
       "target": "/Users/valentinbarko/WORK/valentin-rules/WORKFLOWS.md",
       "expected_sha256": null
     },
@@ -105,7 +105,7 @@
     },
     {
       "source": "config/agent-instructions/projects/telovporiadke/CODING_STANDARDS.md",
-      "source_sha256": "ef8fa9b73d641b8a11425a7db7bb4ae90a8d76525b6c5bf420a18675da7a1d0f",
+      "source_sha256": "48faf171fdd2569520ac8b91c9c585db50b3dfbffbebe075824b404cc302128e",
       "target": "/Users/valentinbarko/WORK/telovporiadke/CODING_STANDARDS.md",
       "expected_sha256": null
     },
