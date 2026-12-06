@@ -59,8 +59,9 @@ Reanimated or `@expo/ui`.
 ## Verification
 
 Use the existing branch/check/PR/CI/merge path before production deployment.
-Before the first push and every code, migration or workflow update to an open PR,
-run `bash scripts/check.sh`; remote CI is not the first full test run. Shared
+Before the first push and each code, migration or workflow update to an open PR,
+run `bash scripts/check.sh auto` for the change-based local plan. Use the affected
+check directly for a small edit. Shared
 production operations follow the matching sections of
 `/Users/valentinbarko/WORK/valentin-rules/CODING_STANDARDS.md` and
 `/Users/valentinbarko/WORK/valentin-rules/WORKFLOWS.md`.
