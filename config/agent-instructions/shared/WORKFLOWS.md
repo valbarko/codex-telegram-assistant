@@ -24,6 +24,14 @@ When the task benefits from delegation, use up to three subagents with
 nonoverlapping edits. Integrate their work and perform the final verification
 yourself.
 
+## Checks
+
+For a small edit, lint changed files and run the test for the affected behavior.
+Use the project's existing test selector where it has one. Run MySQL, browser,
+or device checks when the changed behavior needs that environment. Keep the
+project's required PR and release checks, and use the broader suite for shared
+contracts, data changes, or an uncertain change scope.
+
 ## Delivery
 
 Default production flow is branch → local check → PR → CI → merge → deploy →
