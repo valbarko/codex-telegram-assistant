@@ -3,9 +3,9 @@
   "files": [
     {
       "source": "config/agent-instructions/CODING_STANDARDS.md",
-      "source_sha256": "0436a925cbd2d6cf598b551838e3530044ec7dea3cd1541b19c4765a9d78bf10",
+      "source_sha256": "8e38c7a06a5e80f0a893554b98bc89e40f7f15460d104f05c6f357faad0347a2",
       "target": "/Users/valentinbarko/.codex/agent-instructions/CODING_STANDARDS.md",
-      "expected_sha256": null
+      "expected_sha256": "0436a925cbd2d6cf598b551838e3530044ec7dea3cd1541b19c4765a9d78bf10"
     },
     {
       "source": "config/agent-instructions/WORKFLOWS.md",
