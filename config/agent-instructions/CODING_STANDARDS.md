@@ -10,6 +10,19 @@ report each concrete finding with its file, location, and reproduction. State wh
 changed, what was actually
 verified, and what remains unconfirmed, including where you looked.
 
+### Test selection
+
+For small, isolated changes, lint changed files and run only the tests that
+cover the affected behavior. In CI, use the project's existing selector where
+available and select suites based on the changed files and their dependencies.
+Keep required PR and release checks.
+
+Run the project's full CI suite for database migrations or schema changes,
+changes to shared code or contracts, and changes to CI workflows, test
+selectors, or shared test setup. Use the full suite when the change list is
+incomplete or the affected scope is unclear. A full run takes precedence in PRs
+with mixed changes.
+
 ## User-facing copy
 
 Write descriptions, onboarding, captions, notifications, and errors around what
