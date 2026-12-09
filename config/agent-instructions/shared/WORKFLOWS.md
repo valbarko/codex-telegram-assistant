@@ -20,9 +20,7 @@ the project actually exposes them. `make ship` is for fast/normal work; risk wor
 uses `make ship-risk` or the project's risk wrapper. A route displaying sensitive
 information is not by itself a data-handling change.
 
-When the task benefits from delegation, use up to three subagents with
-nonoverlapping edits. Integrate their work and perform the final verification
-yourself.
+Follow the delegation rule in `~/.codex/AGENTS.md`.
 
 ## Checks
 

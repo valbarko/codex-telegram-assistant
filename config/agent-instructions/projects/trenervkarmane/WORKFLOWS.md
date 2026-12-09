@@ -6,14 +6,15 @@ authoritative; use `rtk proxy` when exact raw output is required.
 
 ## Task start and continuation
 
-New implementation starts from fresh `origin/main` on `codex/<slug>`. Continue an
-old branch only when Valentin explicitly says so, using its existing worktree.
+The main local checkout is `/Users/valentinbarko/WORK/trenervkarmane`. New
+implementation starts from fresh `origin/main` on `codex/<slug>`. Continue an old
+branch only when Valentin explicitly says so, using its existing worktree.
 From the dispatcher root, use `scripts/codex-start-task.sh <slug> --role <role>
 --worktree` or `scripts/codex-tiny-start.sh <slug>` for tiny UI/copy. Roles are
 architect/developer/reviewer/infra/data-migration/code-researcher as appropriate.
 
-Project-created worktrees/scratch clones belong in ignored `tmp/worktrees/`, not
-sibling `~/Downloads` directories. Reuse a Codex-managed task checkout and omit
+Keep project-created worktrees and scratch clones in ignored `tmp/worktrees/`.
+Using a path under `~/Downloads` requires Valentin's explicit request. Reuse a Codex-managed task checkout and omit
 `--worktree`; never create a second sandbox for it. Tools that change working
 directory need an explicit repository `cd` prefix. Usage-lane labels may include
 tiny/safe/batch/full/infra/research/unknown; state their mapping when it matters.
@@ -34,21 +35,24 @@ Use project DB wrappers from the first attempt: `scripts/local-db-ops.sh`,
 `scripts/local-readonly-probe.php`, `scripts/local-db-readonly.php`, or
 `scripts/local-db-write.php`; do not improvise PHP DB diagnostics around db.php.
 Use project Playwright wrappers for browser QA and `scripts/github-gateway.sh`
-or `scripts/gh-actions-readonly.sh` for GitHub API/PR/Actions.
+or `scripts/gh-actions-readonly.sh` for GitHub API/PR/Actions. CI uses `val-ci`;
+production deploy uses `prod`. Verify current commands and targets in the
+repository, including whether the relevant `make` target exists.
 
 ## Production and incidents
 
-Production source is merged `main`, path `/srv/inyourbody`. Before release or DB
-operations read `docs/runbooks/deploy.md`, `docs/runbooks/db-migration.md`, and the
-matching production/release skill. Production intent uses `scripts/release-prod.sh`
-or `scripts/prod-ops.sh`; do not bypass them with raw DB/SSH/GitHub/deploy commands.
-Never copy ignored secrets such as `config/db.php`.
+Production source is merged `main`, path `/srv/inyourbody`. For release or
+verification, use [iyb-release-flow](.agents/skills/iyb-release-flow/SKILL.md) and
+the [deploy runbook](docs/runbooks/deploy.md). For database changes, read the
+[DB migration runbook](docs/runbooks/db-migration.md). Use project wrappers for
+production DB, SSH, GitHub and deploy. Keep ignored secrets such as
+`config/db.php` in their current protected source.
 
-Remote staging is retired. Do not deploy/reconcile/reset/seed/migrate/mutate it
-unless Valentin explicitly approves a new staging infrastructure rebuild; only
-then use `scripts/staging-ops.sh`. Telegram operator reports/postmortems use the
-approved MarkdownV2 wrapper and `docs/runbooks/incident-hotfix.md`, not raw SSH or
-another parse mode.
+Remote staging is retired. For a staging question or a new rebuild decision,
+read the [staging policy](.agents/skills/iyb-staging-ops/SKILL.md). For ordinary
+pre-production verification, use local checks. Send approved Telegram operator
+reports and postmortems through the MarkdownV2 wrapper in
+[Incident hotfix](docs/runbooks/incident-hotfix.md#telegram-report).
 
 ## Minor program-data edits
 
@@ -82,8 +86,11 @@ upload or mutate that entry. Owner-approved cross-wrapper work may change Androi
 source as a separately versioned post-RC4 candidate. Shared UI/copy/web-runtime
 changes apply to both wrappers; OS forks require a concrete native reason/parity
 record. Remote Push/launcher badges wait for RC4 approval and an owner-opened
-provider task; provider-independent local notifications/permission/status bridges
-may progress in the post-RC4 candidate without touching the moderation artifact.
+provider task. Provider-independent local workout notifications and their
+permission/status bridges may progress in the post-RC4 candidate without touching
+the moderation artifact. Superseded native branches, worktrees and archives are
+historical evidence only. Use current `origin/main` and the thin-wrapper plan for
+implementation, parity, release readiness and task resumption.
 
 After both public mobile releases, standalone/installable PWA retirement still
 requires a separate audited project and explicit command. It never implicitly
@@ -98,16 +105,14 @@ review/approval within the task's existing authorization.
 Use matching shared WORKFLOWS release/cleanup sections and
 `docs/runbooks/codex-toolbelt.md` for preservation evidence and safe local cleanup.
 
-Global command meanings apply: `сделай пр` creates a draft; `закрой` /
-`сделай пр и закрой` includes supported production flow unless limited. Reuse the
-same authorization while keeping checks/risk safeguards. `закрыто?` / `закрыто`
-after implementation/production/data work asks for state inspection and any safe
-missing Git tail; stop before high-risk merge or failing required checks. `на прод`,
-prod/production/deploy or equivalent is production intent, followed by local Git
-closeout after verified production. Never delete dirty, unpreserved, protected,
-open-PR or owner-kept work.
+Use the [global release instructions](/Users/valentinbarko/.codex/agent-instructions/workflows/RELEASE.md)
+for PR, closeout and status command meanings. A status question authorizes
+inspection only; complete a missing Git step only when already authorized for
+this task. An explicit production command follows the production runbook and
+verified local Git closeout. Preserve dirty, unpreserved, protected, open-PR
+and owner-kept work. Required checks and high-risk approval still apply.
 
-Before final response for nontrivial implementation/review/deploy, record usage via
-`scripts/codex-finish-task.sh --minutes <N> --summary "..."`; tiny work prefers
-`scripts/codex-tiny-finish.sh`. Final implementation status is local only, pushed
+Before reporting nontrivial implementation, review or deploy work, record task
+usage with `scripts/codex-finish-task.sh --minutes <N> --summary "..."`; Tiny
+tasks use `scripts/codex-tiny-finish.sh`. Final implementation status is local only, pushed
 branch, PR pending, merged to origin/main, deployed to production, or abandoned.

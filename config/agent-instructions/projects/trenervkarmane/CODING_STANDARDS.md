@@ -5,29 +5,14 @@ resolve from the TVK repository root; scripts run in the selected task checkout.
 
 ## Scope and lanes
 
-Classify before broad reading or edits; use `docs/codex/codex-workflow-routing.md`
-for the corresponding lane procedure.
+Choose the lane in [AGENTS.md](AGENTS.md) before broad reads. Follow the
+[matching lane procedure](docs/codex/codex-workflow-routing.md#lanes).
 
-| Lane | Scope |
-| --- | --- |
-| `tiny` | Copy/grammar/labels/chips/CSS and small route-local UI polish |
-| `safe` | Small changes without DB/auth/security or core-data risk |
-| `full` | Ordinary feature/refactor work |
-| `risk` | DB migrations, auth/security/privacy, health-data handling, training sessions/sets/history, nutrition core, CI/CD/runners or production release |
-| `review-only` | Analysis without writes |
-
-Classify health/private-data risk by the operation. Unchanged data contracts with
-shell/layout/navigation/loading/lifecycle work may stay safe/full; collection,
-validation, schema, persistence/cache/queue, transmission, authorization, logging,
-export/consent, or health-value calculation/interpretation are risk work.
-
-Tiny defaults: touch 1–3 files, read narrowly, run `scripts/codex-tiny-check.sh`;
-skip broad docs, DB inspection, subagents and full suites unless explicitly requested.
-If those become necessary, reclassify before using them.
-Reclassify a broader version of the same authorized change and run its checks;
-lane changes alone do not require another approval. Leave unrelated infrastructure
-and production drift outside the task. Remote staging is retired; only an explicit
-infrastructure rebuild decision reopens it.
+Classify health/private-data risk by the operation. Shell/layout/navigation,
+loading and lifecycle work may stay safe/full when data handling is preserved.
+Collection, validation, schema, persistence/cache/queue, transmission,
+authorization, exposure, logging, export/deletion/consent and health-value
+calculation/interpretation require the Risk procedure.
 
 ## Client runtime and interfaces
 
@@ -44,11 +29,16 @@ announcers, shortcuts or desktop navigation in that runtime. Native mobile
 semantics remain; existing PWA auth/workout/offline data still need protection.
 Browser accessibility is not a client product or acceptance target.
 
+TVK has one supported appearance: dark with classic visuals, including QA,
+screenshots, recordings and all accounts. Synthetic accounts seed
+`users.theme = 'dark'`. Verify the rendered theme and fix accidental drift at
+the source. Other themes require an explicit product decision.
+
 ## Public copy and visual conventions
 
-Use TVK naming in public copy, docs, screenshots, email, Telegram/PWA/legal copy
-and admin explanations. Historical internal technical identifiers may retain
-`InYourBody` names until a dedicated migration. Address the person as `вы` unless
+Use «Тренер в кармане» in public copy, docs, screenshots, email, Telegram/PWA/legal
+copy and admin explanations. Keep `InYourBody` and `inyourbody.ru` for existing
+internal technical identifiers and historical evidence until a dedicated migration. Address the person as `вы` unless
 Valentin explicitly requests informal address for that surface. When a product
 speaker is needed, use the author's singular `я`/`мне`/`напишите мне`; neutral copy
 stays neutral. Do not imply a team with `мы`/`нам`/`нас`/`наша команда`.
@@ -101,10 +91,8 @@ that recreate the docks.
 Use project browser wrappers such as `scripts/playwright-smoke.sh`. New Playwright
 entrypoints use `runWithPageErrorInvariant()` or a concrete
 `// playwright-pageerror: allow <reason>` when the error is the test subject.
-Keep the legacy baseline shrink-only; browser exceptions are primary failure
-evidence. Synthetic platform accounts default to dark; other themes are explicit
-test cases. Browser-local screenshot theme previews do not persist unless testing
-persistence; seeds never default to light.
+Keep the legacy baseline shrink-only and retain browser exceptions as the primary
+failure evidence.
 
 ## Code mapping and private output
 
@@ -119,5 +107,4 @@ Read `docs/codex/context-pack.md` only when targets cannot be found or broad con
 is required. Read only the newest 1–2 changelog entries. Context Mode/Graphify are
 optional for bulky non-sensitive output; never route secrets, credentials, raw
 production dumps/uploads or health/body metrics through them. Prefer
-`php scripts/ai/iyb-ai.php ...` when it fits local facts. Add dependencies only when
-the task explicitly needs them.
+`php scripts/ai/iyb-ai.php ...` when it fits local facts.
