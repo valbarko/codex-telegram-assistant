@@ -9,7 +9,7 @@
     },
     {
       "source": "config/agent-instructions/WORKFLOWS.md",
-      "source_sha256": "ac61b3f60fee40057c3abb7a89645e3ccc285bbfd13f9ac21a85f0224e4bb7fc",
+      "source_sha256": "e6270d761e59cd4fad71ddfc6fe3433f3d12d593b9e03d12b145b0497496ad54",
       "target": "/Users/valentinbarko/.codex/agent-instructions/WORKFLOWS.md",
       "expected_sha256": null
     },
@@ -27,7 +27,7 @@
     },
     {
       "source": "docs/agent-instructions.md",
-      "source_sha256": "bafe6608309f5e908ea5d91ac0fe88e332911fa945fd671f79f08b0ad8cfb0f7",
+      "source_sha256": "fd9cbf451379ce312f0764a9d52b82762bf90b9e786750137c3f9390e2b5e504",
       "target": "/Users/valentinbarko/WORK/codex-telegram-assistant/docs/agent-instructions.md",
       "expected_sha256": null
     },
@@ -39,7 +39,7 @@
     },
     {
       "source": "config/agent-instructions/shared/WORKFLOWS.md",
-      "source_sha256": "1b9b1757a3890d4dbcfad4aa46eaf99f2b034d4575191771f145c2739408434a",
+      "source_sha256": "93960237bdaac553616279642cab56fa4b878d7c8f88d9947eeb5d5da4816031",
       "target": "/Users/valentinbarko/WORK/valentin-rules/WORKFLOWS.md",
       "expected_sha256": "c8ff5bb837511e9f2de2ac8d714d102370ded7a893c3be089dd58d7fb33929ab"
     },
@@ -228,6 +228,36 @@
       "source_sha256": "7a142ca8002e08305b422a9a8079633629f379800812cc333b4012b8e0e93a89",
       "target": "/Users/valentinbarko/.codex/AGENTS.md",
       "expected_sha256": "1308be447fe72f520eeaa9d097fea103df1fe7a8fc9127be22a0d3863eb52657"
+    },
+    {
+      "source": "scripts/task-workspace.py",
+      "source_sha256": "719b61bef81488554e8d63244f32f1276eeb2e42eba8c61b0e1eb94e99c1bb6d",
+      "target": "/Users/valentinbarko/.codex/tools/task-workspace.py",
+      "expected_sha256": "42f2671db2c74f51eecf0261c13dc2dc9ec46caa632802f573acd7c72d245a90"
+    },
+    {
+      "source": "scripts/lib/task-workspace.sh",
+      "source_sha256": "94e27fbdeec268b5bd708b449948538dfece917f4ab926c18f492a3a43e24245",
+      "target": "/Users/valentinbarko/WORK/telovporiadke/scripts/lib/task-workspace.sh",
+      "expected_sha256": "97f25a9cac9526efd349bb842b763515cda4b676f7f08949571f00a7a2eeeca8"
+    },
+    {
+      "source": "scripts/lib/task-workspace.sh",
+      "source_sha256": "94e27fbdeec268b5bd708b449948538dfece917f4ab926c18f492a3a43e24245",
+      "target": "/Users/valentinbarko/WORK/trenervkarmane/scripts/lib/task-workspace.sh",
+      "expected_sha256": null
+    },
+    {
+      "source": "scripts/lib/task-workspace.sh",
+      "source_sha256": "94e27fbdeec268b5bd708b449948538dfece917f4ab926c18f492a3a43e24245",
+      "target": "/Users/valentinbarko/WORK/gde-moi-klienty/scripts/lib/task-workspace.sh",
+      "expected_sha256": "97f25a9cac9526efd349bb842b763515cda4b676f7f08949571f00a7a2eeeca8"
+    },
+    {
+      "source": "config/agent-instructions/workflows/RESOURCE_CLOSEOUT.md",
+      "target": "/Users/valentinbarko/.codex/agent-instructions/workflows/RESOURCE_CLOSEOUT.md",
+      "expected_sha256": null,
+      "source_sha256": "d67460ea29df23b11f4acc3c6f3722cc3e73eda858b86f4e7f54cf4ec6d4a918"
     }
   ]
 }

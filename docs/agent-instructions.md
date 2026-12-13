@@ -1,9 +1,9 @@
 # Agent instruction structure
 
 This one PR versions Valentin's global, shared and project instruction sources.
-The manifest maps 38 files to local targets on his Mac: global/shared rules,
-14 project AGENTS files, their references, and existing runbook/template
-updates. Opening or merging the PR alone does not activate the external targets.
+The manifest maps 39 source files to 43 targets on his Mac, including shared rules,
+14 project AGENTS files, their references, the build helper and its adapters.
+Opening or merging the PR alone does not activate the external targets.
 The installer applies the reviewed bundle separately; no application deployment
 or production-server operation is part of this migration.
 
