@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from contextlib import contextmanager, ExitStack
 import ctypes
+import errno
 import fcntl
 import hashlib
 import json
@@ -25,7 +26,8 @@ IMPORTANT_SUFFIXES = ('.xcarchive', '.dsym', '.app', '.framework', '.xcframework
                       '.bcsymbolmap', '.tar.gz', '.tgz', '.zip', '.aar')
 DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 EXPORT_RESERVE_BYTES = 30 * GIB
-MAX_RECEIPT_BYTES = 16 * 1024 * 1024
+# Multiple Xcode archives can contain over 150,000 individually hashed members.
+MAX_RECEIPT_BYTES = 128 * 1024 * 1024
 
 
 class Refused(Exception):
@@ -233,15 +235,40 @@ def build_path(checkout, platform, configuration):
         return allocate(checkout, path)
 
 
-def important_artifacts_fd(fd):
+def stale_xcode_product(cache_fd, relative, target):
+    """Only ignore an Xcode archive alias whose matching install product is gone."""
+    parts = relative.split('/')
+    if (len(parts) < 8 or parts[-8:-4] != ['DerivedData', 'Build', 'Intermediates.noindex',
+                                            'ArchiveIntermediates']
+            or parts[-3] != 'BuildProductsPath' or not parts[-1].endswith('.app')
+            or not re.fullmatch(r'[A-Za-z0-9_.+-]+', parts[-2])
+            or any(protected_name(p) for p in parts[:-1])
+            or target != '../../InstallationBuildProductsLocation/Applications/' + parts[-1]):
+        return False
+    # Anchor at the scheme, never follow the link or any target-side symlink.
+    with relative_directory(cache_fd, parts[:-3]) as scheme:
+        try:
+            with relative_directory(scheme, ('InstallationBuildProductsLocation', 'Applications')) as apps:
+                os.stat(parts[-1], dir_fd=apps, follow_symlinks=False)
+        except FileNotFoundError:
+            return True
+    return False
+
+
+def important_artifacts_fd(fd, prefix='', cache_fd=None):
+    if cache_fd is None:
+        cache_fd = fd
     for name in os.listdir(fd):
-        if protected_name(name):
-            raise Refused(f'Required artifact/configuration is protected: {name}')
         info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        if protected_name(name):
+            if (stat.S_ISLNK(info.st_mode) and
+                    stale_xcode_product(cache_fd, prefix + name, os.readlink(name, dir_fd=fd))):
+                continue
+            raise Refused(f'Required artifact/configuration is protected: {name}')
         if stat.S_ISDIR(info.st_mode):
             child = os.open(name, DIRECTORY_FLAGS, dir_fd=fd)
             try:
-                important_artifacts_fd(child)
+                important_artifacts_fd(child, prefix + name + '/', cache_fd)
             finally:
                 os.close(child)
 
@@ -425,7 +452,9 @@ def validate_artifact_links(fd, checkout):
             selected = preserve or protected_name(name)
             relative = prefix + name
             if stat.S_ISLNK(info.st_mode) and selected:
-                entries[relative] = {'kind': 'symlink', 'target': os.readlink(name, dir_fd=parent)}
+                target = os.readlink(name, dir_fd=parent)
+                if preserve or not stale_xcode_product(fd, relative, target):
+                    entries[relative] = {'kind': 'symlink', 'target': target}
             elif stat.S_ISDIR(info.st_mode):
                 with relative_directory(parent, (name,)) as child:
                     if identity(os.fstat(child)) != identity(info):
@@ -454,9 +483,10 @@ def snapshot_artifacts(fd, archive=False, checkout=None):
             if stat.S_ISLNK(original.st_mode):
                 if selected:
                     target = os.readlink(name, dir_fd=parent)
-                    entries[relative] = {'kind': 'symlink',
-                        'target': target,
-                        'identity': list(identity(original))}
+                    if archive or preserve or not stale_xcode_product(fd, relative, target):
+                        entries[relative] = {'kind': 'symlink',
+                            'target': target,
+                            'identity': list(identity(original))}
             elif stat.S_ISDIR(original.st_mode):
                 child = os.open(name, DIRECTORY_FLAGS, dir_fd=parent)
                 try:
@@ -646,7 +676,7 @@ def export_build(checkout, archive_root):
                             'artifact_count': len(entries), 'exported_bytes': amount})
                 except (Refused, OSError, ValueError, subprocess.TimeoutExpired) as error:
                     result['retained'].append({'path': str(path), 'reason': str(error)})
-            serialized = (json.dumps(receipt, ensure_ascii=False, indent=2) + '\n').encode()
+            serialized = (json.dumps(receipt, ensure_ascii=False, separators=(',', ':')) + '\n').encode()
             if len(serialized) > MAX_RECEIPT_BYTES:
                 raise Refused('Export receipt is too large to verify safely')
             receipt_fd = os.open('receipt.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
@@ -747,19 +777,52 @@ def identity(info):
     return info.st_dev, info.st_ino
 
 
-def remove_contents_fd(fd):
+def remove_empty_cache_dir(parent, name, fd):
+    """Retry a Finder metadata race once. Never rescan and erase new work."""
+    try:
+        os.rmdir(name, dir_fd=parent)
+        return
+    except OSError as error:
+        if (error.errno != errno.ENOTEMPTY or os.listdir(fd) != ['.DS_Store']
+                or identity(os.stat(name, dir_fd=parent, follow_symlinks=False)) != identity(os.fstat(fd))):
+            raise
+        info = os.stat('.DS_Store', dir_fd=fd, follow_symlinks=False)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
+            raise
+        entry = os.open('.DS_Store', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+        try:
+            if (identity(os.fstat(entry)) != identity(info)
+                    or os.read(entry, 8) != bytes.fromhex('0000000142756431')
+                    or identity(os.stat('.DS_Store', dir_fd=fd, follow_symlinks=False)) != identity(info)):
+                raise
+            os.unlink('.DS_Store', dir_fd=fd)
+        finally:
+            os.close(entry)
+    if identity(os.stat(name, dir_fd=parent, follow_symlinks=False)) != identity(os.fstat(fd)):
+        raise Refused('Cache directory changed during metadata retry')
+    os.rmdir(name, dir_fd=parent)
+
+
+def remove_contents_fd(fd, *, build_cache=False):
     """Delete through already-opened directories, never reopening the cache root."""
-    for name in os.listdir(fd):
+    names = os.listdir(fd)
+    if build_cache and MARKER in names:
+        names.remove(MARKER)
+        names.append(MARKER)
+    for name in names:
         original = os.stat(name, dir_fd=fd, follow_symlinks=False)
         if stat.S_ISDIR(original.st_mode):
             child = os.open(name, DIRECTORY_FLAGS, dir_fd=fd)
             try:
                 if identity(os.fstat(child)) != identity(original):
                     raise Refused('Build subdirectory changed during removal')
-                remove_contents_fd(child)
+                remove_contents_fd(child, build_cache=build_cache)
                 if identity(os.stat(name, dir_fd=fd, follow_symlinks=False)) != identity(original):
                     raise Refused('Build subdirectory was replaced; replacement preserved')
-                os.rmdir(name, dir_fd=fd)
+                if build_cache:
+                    remove_empty_cache_dir(fd, name, child)
+                else:
+                    os.rmdir(name, dir_fd=fd)
             finally:
                 os.close(child)
         else:
@@ -784,10 +847,10 @@ def remove_owned(checkout, path, artifact_guard=None):
                 raise Refused('Cache was replaced during inspection; removal refused')
             metadata_fd(checkout, path, cache_fd)
             guard(cache_fd)
-            remove_contents_fd(cache_fd)
+            remove_contents_fd(cache_fd, build_cache=True)
             if identity(os.stat(quarantine, dir_fd=parent_fd, follow_symlinks=False)) != expected:
                 raise Refused('Cache was replaced during removal; replacement preserved')
-            os.rmdir(quarantine, dir_fd=parent_fd)
+            remove_empty_cache_dir(parent_fd, quarantine, cache_fd)
             renamed = False
         finally:
             os.close(cache_fd)
@@ -895,9 +958,21 @@ def run_build(checkout, platform, configuration, command):
             print(f'task-workspace: {warning}', file=sys.stderr)
         env = dict(os.environ, TASK_BUILD_CACHE=str(path),
                    TASK_WORKSPACE_LEASED=f'{checkout}:{platform}:{configuration}')
-        child = subprocess.Popen(command, env=env, start_new_session=True,
-                                 pass_fds=(lock_fd,))
-        write_lease(lock_fd, {'pgid': child.pid})
+        # Gate exec until the PGID is durable. Long-lived helpers (e.g. adb)
+        # must not inherit the cache lock after their foreground build exits.
+        read_fd, start_fd = os.pipe()
+        try:
+            child = subprocess.Popen(
+                [sys.executable, '-B', '-c',
+                 'import os,sys; fd=int(sys.argv[1]); ok=os.read(fd,1); os.close(fd); '
+                 'ok==b"1" or sys.exit(125); os.execvpe(sys.argv[2],sys.argv[2:],os.environ)',
+                 str(read_fd), *command],
+                env=env, start_new_session=True, pass_fds=(read_fd,))
+            write_lease(lock_fd, {'pgid': child.pid})
+            os.write(start_fd, b'1')
+        finally:
+            os.close(start_fd)
+            os.close(read_fd)
         previous = {}
         cancelled = False
         completed = False

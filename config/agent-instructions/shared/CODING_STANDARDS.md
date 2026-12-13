@@ -69,9 +69,11 @@ project wrapper. Use exact symbols or filenames when known.
 
 ## Local infrastructure
 
-Local pre-production uses separate databases and web ports per project and one
-local MySQL service when practical. Project-specific server-first operation
-overrides these local defaults.
+On Valentin's Mac, local development and MySQL tests use `127.0.0.1:3307`
+through `com.inyourbody.local-db`. Use a separate schema and account per
+project. Tests that reset data use a disposable schema and an account scoped
+to that schema. Keep Mac test endpoints in private local config. Production
+and CI use their own documented database targets.
 
 Finite task/worktree PHP previews on Valentin's Mac use
 `/Users/valentinbarko/WORK/valentin-rules/scripts/local-preview-supervisor.sh`.

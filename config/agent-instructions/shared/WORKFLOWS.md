@@ -20,9 +20,15 @@ the project actually exposes them. `make ship` is for fast/normal work; risk wor
 uses `make ship-risk` or the project's risk wrapper. A route displaying sensitive
 information is not by itself a data-handling change.
 
-When the task benefits from delegation, use up to three subagents with
-nonoverlapping edits. Integrate their work and perform the final verification
-yourself.
+Follow the delegation rule in `~/.codex/AGENTS.md`.
+
+## Checks
+
+For a small edit, lint changed files and run the test for the affected behavior.
+Use the project's existing test selector where it has one. Run MySQL, browser,
+or device checks when the changed behavior needs that environment. Keep the
+project's required PR and release checks, and use the broader suite for shared
+contracts, data changes, or an uncertain change scope.
 
 ## Delivery
 
@@ -53,6 +59,10 @@ may need a fuller manual entry. Version ceremony alone does not block micro-fixe
 
 ## Closeout
 
+After the last Android check using `small_phone`, follow [Android emulator shutdown](/Users/valentinbarko/.codex/agent-instructions/MOBILE_TESTING.md#android-emulator-shutdown)
+before finishing the task or removing its worktree. Apply this when the task
+ends with a failed or canceled check as well.
+
 Finish the local tail after merge/production smoke unless work is protected or
 the owner asks to keep it. Establish evidence in order:
 
@@ -63,15 +73,28 @@ the owner asks to keep it. Establish evidence in order:
    differences. Apply the same proof to the actual deployed SHA for shipped work.
 3. If shipped, the project's production status source or safe wrapper confirms
    that the deployed SHA includes the work.
-4. The worktree is clean, or dirty files are explicitly recorded as protected
-   follow-up work.
-5. Follow `/Users/valentinbarko/.codex/agent-instructions/workflows/RESOURCE_CLOSEOUT.md`
+4. The worktree is clean and required ignored artifacts/configuration are saved
+   outside it. Preserve dirty worktrees as protected follow-up work. Stop task
+   build processes and follow the global Workspaces and builds cleanup procedure.
+5. Close the usage ledger/task status through the project wrapper before removing
+   the checkout containing that wrapper. Accounting status does not authorize
+   deletion or replace the preservation evidence above.
+6. Before worktree removal, identify completed service review chats belonging to
+   this task, including review subagent threads that use or are attached to the
+   worktree. Preserve their final findings and changes, then archive those chats
+   with `set_thread_archived` and confirm their archived status. Their shared
+   attachments can otherwise retain the worktree. Keep active reviews and
+   unrelated or user-owned chats open unless their archival is also authorized.
+7. Follow `/Users/valentinbarko/.codex/agent-instructions/workflows/RESOURCE_CLOSEOUT.md`
    and use the verified project resource-closeout wrapper. It preserves needed
    artifacts and rechecks quarantined source identity before deletion. Codex
    managed copies use supported native archive/handoff actions. Delete a local
    task branch with safe `git branch -d`; forced deletion requires the same
    ancestry or exact merged-PR preservation proof above.
-6. Close the usage ledger/task status when the project has a wrapper.
+8. Verify removed paths are absent from disk and `git worktree list`; a queued
+   archive request is pending until both checks pass. Report
+   measured reclaimed space or retained-resource reasons. `git worktree prune`
+   clears stale registry entries, not existing checkout directories.
 
 An absent upstream, closed PR, or missing remote branch alone is insufficient
 deletion evidence. Preserve dirty, current, detached-with-unique-commits,

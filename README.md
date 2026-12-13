@@ -270,7 +270,26 @@ Destinations are one-shot labels for both voice and text, not persistent modes. 
 
 `дневник` sends the remaining text through Codex and appends it to one Apple Notes note per month, grouped by date and time. Use `/story <cycle name>` once to select a cycle; subsequent messages beginning with `рассказ` use the same editorial flow and the end of the previous draft as continuity context. Calendar, task, reminder, inbox, and memory labels route the remaining content to the corresponding local workflow.
 
-`задача` and `задачи` accept one item or a dictated list. The assistant recognizes `ГМК` / `Где мои клиенты`, `ТВК` / `Тренер в кармане`, and `ГМД` / `Где мои деньги`, extracts common deadlines and urgency phrases, adds the work to SQLite, appends a native checklist item to the Apple Notes note `РАБОЧИЕ ЗАДАЧИ` through the `Codex Рабочая задача` Shortcut, and keeps a readable Markdown copy at `WRITING_ARCHIVE_DIR/Рабочие задачи/РАБОЧИЕ ЗАДАЧИ.md`.
+Start a voice message with «Задача», the project name, and the instructions. For example, «Задача, Тренер в кармане, проверь регистрацию». The bot confirms the project and queues a new Codex chat in its local folder. Find the chat through `/sessions`. `PROJECT_ALIASES_JSON` also accepts project display names keyed by absolute folder paths or folder names under `~/WORK`.
+
+| Say after «Задача» | Project folder |
+| --- | --- |
+| Тренер в кармане, Тренер, ТВК | `~/WORK/trenervkarmane` |
+| Где мои клиенты, Клиенты, ГМК | `~/WORK/gde-moi-klienty` |
+| Где мои деньги, Деньги, ГМД | `~/WORK/gde-moi-dengi` |
+| Помощник | `~/WORK/codex-telegram-assistant` |
+| Где мои ученики, Ученики | `~/WORK/gdeucheniki` |
+| Тело в порядке | `~/WORK/telovporiadke` |
+| Питание в кармане | `~/WORK/simplecal` |
+| Мой сайт, ValBarko.ru | `~/Documents/ChatGPT/ValBarko.ru` |
+| Банк статей | `~/WORK/valentin-writing` |
+| Вел Тревел, WellTravelClub | `~/Documents/WellTravelClub` |
+| Диалоги | `~/WORK/dialogs` |
+| ДДХ МореМолл | `~/WORK/ddxmoremall` |
+
+To include screenshots, send the photo or album first. Use Telegram’s reply action on any image in that message and record the voice task as the reply. The bot uses the referenced photo or all images in the referenced album. PNG, JPEG, and WebP files also work. The voice task and its screenshots go into the first Codex turn together.
+
+`задачи`, `/task`, and text beginning with `задача` capture checklist items. The assistant recognizes `ГМК` / `Где мои клиенты`, `ТВК` / `Тренер в кармане`, and `ГМД` / `Где мои деньги`, extracts common deadlines and urgency phrases, adds the work to SQLite, appends a native checklist item to the Apple Notes note `РАБОЧИЕ ЗАДАЧИ` through the `Codex Рабочая задача` Shortcut, and keeps a readable Markdown copy at `WRITING_ARCHIVE_DIR/Рабочие задачи/РАБОЧИЕ ЗАДАЧИ.md`.
 
 Send `Дневник` or `Заметки` without additional text to receive all entries for the current day. Add text after either label to create a new entry. Telegram renders the structured entry and also sends the same content as a downloadable Markdown file.
 

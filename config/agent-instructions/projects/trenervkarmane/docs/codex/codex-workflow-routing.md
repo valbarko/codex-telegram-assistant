@@ -8,7 +8,7 @@ skills and wrappers.
 
 - `AGENTS.md` — short dispatcher: invariants, hard boundaries, lane routing,
   and links.
-- `.agents/skills/<lane>/SKILL.md` — lane behavior loaded only when relevant.
+- `.agents/skills/` — task-specific workflows, selected by lane or operation.
 - `scripts/codex-*-task.sh` — full workflows.
 - `scripts/codex-tiny-*.sh` — tiny lane shortcuts.
 - `docs/runbooks/codex-task-usage.md` — analytics fields and dashboard reading.
@@ -83,31 +83,12 @@ Usage rules from the three-day pilot:
 
 ### Tiny
 
-Use for copy/text/grammar/label/chip/CSS, small route-local UI polish, and
-small PHP/HTML view-only copy or markup changes. View-only means the diff does
-not affect API payloads, DB writes, sessions, auth, training persistence,
-nutrition core, or deploy behavior.
-
-Default behavior:
-
-- start with `scripts/codex-tiny-start.sh <slug>`;
-- read only target files and narrow search output;
-- do not read broad docs or `docs/codex/context-pack.md` unless target files
-  cannot be located;
-- do not inspect DB;
-- do not use subagents;
-- do not run full tests;
-- remote staging is retired; staging operations require an explicit infrastructure rebuild decision;
-- touch 1-3 files by default;
-- check with `scripts/codex-tiny-check.sh`;
-- finish with `scripts/codex-tiny-finish.sh --minutes <N> --summary "..."`
-  for non-trivial work.
-
-If the same authorized task needs DB/auth/security/training/nutrition/deploy
-checks or broader visual QA, reclassify it and continue with the relevant lane
-without another approval solely for that change. Leave unrelated ledger,
-infrastructure and production drift outside the task. Pause only for new scope,
-missing essential input or an operation that is not authorized.
+Use for bounded view-only copy, markup and CSS. Read the
+[Tiny skill](../../.agents/skills/tiny-ui-fix/SKILL.md) for start, checks and
+finish. If authorized work needs a different lane, reclassify and run its
+checks. Pause for new scope, essential missing input or an operation outside the
+existing authorization. Leave unrelated ledger, infrastructure and production
+drift outside the task.
 
 ### Safe
 
@@ -192,15 +173,11 @@ Default behavior:
 - findings first for reviews;
 - mention test gaps and residual risk.
 
-### Staging Preview
+### Remote staging
 
-This lane is retired. Do not deploy, reconcile, reset, seed, migrate or mutate
-staging unless Valentin explicitly approves a new infrastructure rebuild.
-A request for ordinary visual QA or a lane flag does not reopen it.
-
-After that decision, read current state before claiming it and use the approved
-`scripts/staging-ops.sh` procedure. Preserve any live preview; a replacement
-needs an explicit scope and reason.
+Remote staging is retired. Use the
+[staging policy](../../.agents/skills/iyb-staging-ops/SKILL.md) for explicit
+staging questions or a separate infrastructure rebuild.
 
 ## Example Commands
 
@@ -237,13 +214,6 @@ Review-only:
 cd /Users/valentinbarko/WORK/trenervkarmane && scripts/codex-start-task.sh review-admin-flow --role reviewer --lane review-only --delivery-path no-deploy --worktree
 ```
 
-Staging preview, only after an explicitly approved infrastructure rebuild:
-
-```bash
-scripts/staging-ops.sh status --json
-scripts/staging-ops.sh --approved-staging land codex/my-branch
-```
-
 ## Final Reports
 
 Tiny final report:
@@ -254,5 +224,5 @@ Tiny final report:
 - branch/commit;
 - blockers only if real.
 
-Safe/full/risk reports may include staging, PR, migration, production, and
-residual risk sections when those surfaces were actually touched.
+Report applicable PR, migration, production status and residual risk for
+safe/full/risk tasks.

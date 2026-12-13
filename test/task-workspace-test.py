@@ -592,11 +592,11 @@ class WorkspaceTest(unittest.TestCase):
         sentinel = outside / 'keep.txt'
         sentinel.write_text('keep')
         remove = MODULE.remove_contents_fd
-        def replace_quarantine(fd):
+        def replace_quarantine(fd, *, build_cache=False):
             quarantine = next(path.parent.glob('.deleting-*'))
             quarantine.rename(path.parent / 'original-owned')
             outside.rename(quarantine)
-            return remove(fd)
+            return remove(fd, build_cache=build_cache)
         with patch.object(MODULE, 'ensure_idle'), patch.object(MODULE, 'remove_contents_fd', replace_quarantine):
             result = MODULE.clean_build(self.root, apply=True)
         self.assertTrue(result['retained'], result)

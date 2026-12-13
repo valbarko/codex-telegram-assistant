@@ -8,7 +8,17 @@
   inline media previews, only on Valentin's explicit request. Hidden inspection
   and necessary verification are allowed.
 
-Before the following work, read the named reference. Load only matching sections.
+- Delegate independent local work to a faster, lower-cost subagent (for example
+  `gpt-6-luna` when available) when the time or tokens saved justify startup and
+  review. Pass only the relevant context, file scope and acceptance check.
+  Give parallel writers separate scopes. The lead agent owns risk decisions,
+  integration and final verification. Do one-step tasks directly unless
+  Valentin explicitly asks for delegation.
+
+Read each reference when its trigger matches. For CODING_STANDARDS.md and
+WORKFLOWS.md, read the matching section through the next heading of the same
+or higher level. Follow further references only for matching triggers.
+
 Absolute paths are local dependencies on Valentin's Mac, not checkout files.
 
 | Trigger | Read or apply |

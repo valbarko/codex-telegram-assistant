@@ -7,7 +7,7 @@ paths resolve from that project's root; absolute paths are local dependencies.
 ```md
 # <Project> instructions
 
-@/Users/valentinbarko/WORK/valentin-rules/AGENTS.shared.md
+For shared project rules, follow the matching trigger in [AGENTS.shared.md](/Users/valentinbarko/WORK/valentin-rules/AGENTS.shared.md).
 
 <Product and data boundary that must be known before choosing a workflow.>
 

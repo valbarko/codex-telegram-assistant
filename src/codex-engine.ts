@@ -1,7 +1,7 @@
 import type { ExecutionProfile, AppConfiguration } from "./configuration.js";
 import { AppServerTransport, type RpcRecord } from "./appserver-transport.js";
 
-export type AssistantInput = string | { text?: string; images?: readonly string[]; fileNote?: string };
+export type AssistantInput = string | { text?: string; images?: readonly string[]; imageDataUrls?: readonly string[]; fileNote?: string };
 export type ApprovalChoice = "accept" | "acceptForSession" | "decline" | "cancel";
 
 export interface ApprovalPrompt {
@@ -529,6 +529,7 @@ function toProtocolInput(input: AssistantInput): RpcRecord[] {
   const words = [input.fileNote, input.text].filter(Boolean).join("\n\n");
   if (words) result.push({ type: "text", text: words, text_elements: [] });
   for (const image of input.images ?? []) result.push({ type: "localImage", path: image });
+  for (const url of input.imageDataUrls ?? []) result.push({ type: "image", url });
   return result.length ? result : [{ type: "text", text: "", text_elements: [] }];
 }
 

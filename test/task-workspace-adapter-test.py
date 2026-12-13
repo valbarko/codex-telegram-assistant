@@ -131,11 +131,14 @@ configuration=args[args.index('-configuration')+1] if '-configuration' in args e
         self.assertNotEqual(calls[0]['result'], calls[1]['result'])
         self.assertIn('/tmp/task-builds/ios/check-ios/', calls[0]['derived'])
 
-    @unittest.skipUnless((PROJECTS / 'trenervkarmane/scripts/mobile-wrapper-ios-i2.sh').exists(), 'Local TVK wrapper required')
     def test_real_tvk_wrapper_separates_configurations_and_artifact_does_not_allocate(self):
         self.native_stubs()
         script = self.root / 'scripts/mobile-wrapper-ios-i2.sh'
-        shutil.copyfile(PROJECTS / 'trenervkarmane/scripts' / script.name, script)
+        supplied = os.environ.get('TASK_WORKSPACE_TVK_WRAPPER')
+        directory = PROJECTS / 'trenervkarmane/scripts'
+        if not supplied and not (directory / 'lib/task-workspace.sh').is_file():
+            self.skipTest('Local TVK checkout has no workspace adapter')
+        shutil.copyfile(Path(supplied) if supplied else directory / script.name, script)
         artifact = self.run_script(script, 'artifact')
         self.assertEqual(artifact.returncode, 1, artifact.stderr)  # No existing app yet.
         self.assertFalse((self.root / 'tmp').exists())

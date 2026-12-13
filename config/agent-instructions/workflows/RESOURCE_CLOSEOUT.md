@@ -24,6 +24,9 @@ report. Report functional delivery and resource cleanup separately.
    source HEAD/identity and destination outside the disposable tree. Export
    allowed task-local settings; keep shared credentials at their canonical
    source and preserve links without dereferencing them.
+   Run the shared cache cleanup before worktree archival so stale Xcode aliases
+   are handled under the cache lease. Keep unresolved links and busy workspaces
+   protected. Recheck that required files are readable on the SSD before removal.
 5. Close task accounting through the current project wrapper. For ordinary task
    worktrees use the project/Git removal flow. Codex-managed trees use supported
    Codex archive/handoff actions; preserve the chat history and its original

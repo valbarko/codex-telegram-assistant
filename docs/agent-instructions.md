@@ -1,9 +1,9 @@
 # Agent instruction structure
 
 This one PR versions Valentin's global, shared and project instruction sources.
-The manifest maps 38 files to local targets on his Mac: global/shared rules,
-14 project AGENTS files, their references, and existing runbook/template
-updates. Opening or merging the PR alone does not activate the external targets.
+The manifest maps 39 source files to 43 targets on his Mac, including shared rules,
+14 project AGENTS files, their references, the build helper and its adapters.
+Opening or merging the PR alone does not activate the external targets.
 The installer applies the reviewed bundle separately; no application deployment
 or production-server operation is part of this migration.
 
@@ -38,6 +38,31 @@ Shared sources live in `config/agent-instructions/shared/`; project sources in
 in the source bundle: templates must not become directory-scoped instructions.
 Read referenced sections only when their trigger fires. Do not import either
 CODING_STANDARDS or WORKFLOWS unconditionally.
+
+## Delegation
+
+The installed global `AGENTS.md` is the source of the delegation rule for every
+local Codex project. A quick subagent should get a narrow brief and an acceptance
+check. The lead agent verifies the result. TVK Tiny tasks use direct execution by
+default and delegate on explicit request.
+
+A bare `@path` in an instruction file appears in Codex's prompt as a literal
+pointer. Phrase on-demand references with a trigger and an explicit read
+instruction. Verify what loads in a fresh local context with
+`codex debug prompt-input`.
+
+## TVK instruction ownership
+
+The bundle installs the TVK root dispatcher, coding standards, workflows and
+lane routing. Repository-owned skills, deploy procedures and the Claude
+compatibility import are versioned in the TVK repository. Keep the four
+installed files and their bundle hashes synchronized when changing routes.
+
+The TVK root keeps cross-cutting scope, data, theme, store and authorization
+boundaries. Match a task to one section or skill before reading procedures.
+The release skill points to the deploy runbook for readiness and the exact SHA.
+The staging skill records retirement and routes routine checks to local
+pre-production. Historical staging examples belong to archived guidance.
 
 ## Migration map
 
@@ -198,6 +223,8 @@ paths. These are instruction/configuration checks, not server or product QA.
 | Deliver a spreadsheet | WORKFLOWS → Artifacts; file and verification, clickable link without automatic preview. |
 | TVK Android push/badge source change without a build | Project WORKFLOWS → Store artifacts: frozen RC4 and provider/source scope. |
 | TVK/GMK analytics UI design without editing code | Shared CODING_STANDARDS → Analytics: existing no-banner and private-data boundaries. |
+| Independent local mapping or focused verification | Global AGENTS → use a lower-cost subagent when delegation saves time or tokens, then verify its result. |
+| One-step edit or ordinary Tiny UI edit | Handle directly. A direct request to delegate a Tiny task takes precedence. |
 | TVK Tiny task grows to DB or broader visual QA | Reclassify the same authorized task; read the new lane's checks. |
 | GU production planning | Accepted direct-production ADRs; preserve isolated/exact-main release and reuse decisions. |
 | GMD app code review without implementation | App standards and scope; read-only review does not initiate SSH or local services. |

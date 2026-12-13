@@ -3,13 +3,13 @@
   "files": [
     {
       "source": "config/agent-instructions/CODING_STANDARDS.md",
-      "source_sha256": "0436a925cbd2d6cf598b551838e3530044ec7dea3cd1541b19c4765a9d78bf10",
+      "source_sha256": "8e38c7a06a5e80f0a893554b98bc89e40f7f15460d104f05c6f357faad0347a2",
       "target": "/Users/valentinbarko/.codex/agent-instructions/CODING_STANDARDS.md",
-      "expected_sha256": null
+      "expected_sha256": "0436a925cbd2d6cf598b551838e3530044ec7dea3cd1541b19c4765a9d78bf10"
     },
     {
       "source": "config/agent-instructions/WORKFLOWS.md",
-      "source_sha256": "2f667cdceeb907fa7db87213dae01f9baf571ab9b984e7b9cf0a8b6f043d8179",
+      "source_sha256": "e6270d761e59cd4fad71ddfc6fe3433f3d12d593b9e03d12b145b0497496ad54",
       "target": "/Users/valentinbarko/.codex/agent-instructions/WORKFLOWS.md",
       "expected_sha256": null
     },
@@ -27,27 +27,27 @@
     },
     {
       "source": "docs/agent-instructions.md",
-      "source_sha256": "81eb8f564d12e9779a9d600cf14c9845acd2382e9eb21683f7002acf3c0cba64",
+      "source_sha256": "fd9cbf451379ce312f0764a9d52b82762bf90b9e786750137c3f9390e2b5e504",
       "target": "/Users/valentinbarko/WORK/codex-telegram-assistant/docs/agent-instructions.md",
       "expected_sha256": null
     },
     {
       "source": "config/agent-instructions/shared/CODING_STANDARDS.md",
-      "source_sha256": "6740dfce993c7de22fe34061bf9a7de071b51a32eb9ca36ddca2a880e176dcc3",
+      "source_sha256": "bddec0bdd192dc1d296a518bdfc278755b1a406db1b5fbeb03c11e53977de692",
       "target": "/Users/valentinbarko/WORK/valentin-rules/CODING_STANDARDS.md",
       "expected_sha256": null
     },
     {
       "source": "config/agent-instructions/shared/WORKFLOWS.md",
-      "source_sha256": "ec84c8bc052180e66d4d20bfd1a83a4fd77f2e87e4c367f7e05e40b31cb2d444",
+      "source_sha256": "93960237bdaac553616279642cab56fa4b878d7c8f88d9947eeb5d5da4816031",
       "target": "/Users/valentinbarko/WORK/valentin-rules/WORKFLOWS.md",
-      "expected_sha256": null
+      "expected_sha256": "c8ff5bb837511e9f2de2ac8d714d102370ded7a893c3be089dd58d7fb33929ab"
     },
     {
       "source": "config/agent-instructions/shared/project-rules.template.md",
-      "source_sha256": "444e84a421bd2f9b73c8a126ce78fe3a59c0474105e1f6492e91ddd835eb5984",
+      "source_sha256": "da5f16bb70ad20265493d22f889bfffa0a8bec1ba630bc9c78271577a0853fe6",
       "target": "/Users/valentinbarko/WORK/valentin-rules/templates/project-rules.md",
-      "expected_sha256": "267c88bcd4af16bd6a4836154526831f9cab4c249cf3fc5becd3a4017fb30d87"
+      "expected_sha256": "444e84a421bd2f9b73c8a126ce78fe3a59c0474105e1f6492e91ddd835eb5984"
     },
     {
       "source": "config/agent-instructions/shared/codex-weekly-analytics.md",
@@ -57,21 +57,21 @@
     },
     {
       "source": "config/agent-instructions/projects/trenervkarmane/CODING_STANDARDS.md",
-      "source_sha256": "8c4846f28779bce9b78f57208d1f642470a4cca8a578099c13cc024f035ebcd8",
+      "source_sha256": "d6018a14fe38e01fb81f7695c7c926d52d4c04ad3f6ddc5cc7785b86f6054226",
       "target": "/Users/valentinbarko/WORK/trenervkarmane/CODING_STANDARDS.md",
       "expected_sha256": null
     },
     {
       "source": "config/agent-instructions/projects/trenervkarmane/WORKFLOWS.md",
-      "source_sha256": "1b7110b624f92f25fe673b27cf168cd50e6b3ad4334ae573d4bceed59fb4e6b0",
+      "source_sha256": "c1412e2947c0e56d4f89359f803d9a20ee5eb88a66a06c3244a18d369e3e8acf",
       "target": "/Users/valentinbarko/WORK/trenervkarmane/WORKFLOWS.md",
       "expected_sha256": null
     },
     {
       "source": "config/agent-instructions/projects/trenervkarmane/docs/codex/codex-workflow-routing.md",
-      "source_sha256": "a0c8fc2d7405090768152ffc28e19f2557b89ca56b2b070c0df61785a9904f58",
+      "source_sha256": "641a301e0619a0ea3e864515d85f898d860828919ba4bb7e9ed21391bc7c4e07",
       "target": "/Users/valentinbarko/WORK/trenervkarmane/docs/codex/codex-workflow-routing.md",
-      "expected_sha256": "5abeb0ba406bd51bf9d913fb9daef4b07c025d957d995db3b90b78fc136e6007"
+      "expected_sha256": "223dfa95ea99dfd4ba9927e4f2a502274128a387697d96a589e93341f8e5d87f"
     },
     {
       "source": "config/agent-instructions/projects/gde-moi-klienty/CODING_STANDARDS.md",
@@ -105,7 +105,7 @@
     },
     {
       "source": "config/agent-instructions/projects/telovporiadke/CODING_STANDARDS.md",
-      "source_sha256": "ef8fa9b73d641b8a11425a7db7bb4ae90a8d76525b6c5bf420a18675da7a1d0f",
+      "source_sha256": "48faf171fdd2569520ac8b91c9c585db50b3dfbffbebe075824b404cc302128e",
       "target": "/Users/valentinbarko/WORK/telovporiadke/CODING_STANDARDS.md",
       "expected_sha256": null
     },
@@ -135,15 +135,15 @@
     },
     {
       "source": "config/agent-instructions/shared/AGENTS.shared.md",
-      "source_sha256": "83d3860470be95d0f059ab2d09ceab136a32d9256a8f685f3696370012fbfda0",
+      "source_sha256": "33116aaaf7a9cc46fa0ec9e2a6dbfce2abdd81c5d55a0e1d688bf3a6e785ea5e",
       "target": "/Users/valentinbarko/WORK/valentin-rules/AGENTS.shared.md",
-      "expected_sha256": "445d735cbce7ebe237facd2b6167c297202749989f513740fd1d17515af5d4e5"
+      "expected_sha256": "83d3860470be95d0f059ab2d09ceab136a32d9256a8f685f3696370012fbfda0"
     },
     {
       "source": "config/agent-instructions/projects/trenervkarmane/AGENTS.project.md",
-      "source_sha256": "d41c7c21c0c2fca5d124e5c69709be78fd2079ef9a053d3f6fe35580317e98e6",
+      "source_sha256": "9677fcf966231e17a5ab0828176914f041f7b6a618749049758ae9924572ce76",
       "target": "/Users/valentinbarko/WORK/trenervkarmane/AGENTS.md",
-      "expected_sha256": "d7ab3945217f8498cf42c377306604f7822c66fcd2cd97c10756d22350e8375b"
+      "expected_sha256": "94f705fabbd8bf4bc7f0d4e778b4df917ef2dfe42825ef85de283f986f897478"
     },
     {
       "source": "config/agent-instructions/projects/gde-moi-klienty/AGENTS.project.md",
@@ -225,13 +225,13 @@
     },
     {
       "source": "config/agent-instructions/AGENTS.global.md",
-      "source_sha256": "1308be447fe72f520eeaa9d097fea103df1fe7a8fc9127be22a0d3863eb52657",
+      "source_sha256": "7a142ca8002e08305b422a9a8079633629f379800812cc333b4012b8e0e93a89",
       "target": "/Users/valentinbarko/.codex/AGENTS.md",
-      "expected_sha256": "3587aeaabb7b6c5c61b33bfc3ae2dceede1233d9db1698b920ba4bde8291563c"
+      "expected_sha256": "1308be447fe72f520eeaa9d097fea103df1fe7a8fc9127be22a0d3863eb52657"
     },
     {
       "source": "scripts/task-workspace.py",
-      "source_sha256": "c01a8d34d1c13756719a6188ef34a54e1c09dca9b8688fedb9b8327adcdddaab",
+      "source_sha256": "719b61bef81488554e8d63244f32f1276eeb2e42eba8c61b0e1eb94e99c1bb6d",
       "target": "/Users/valentinbarko/.codex/tools/task-workspace.py",
       "expected_sha256": "42f2671db2c74f51eecf0261c13dc2dc9ec46caa632802f573acd7c72d245a90"
     },
@@ -245,7 +245,7 @@
       "source": "scripts/lib/task-workspace.sh",
       "source_sha256": "94e27fbdeec268b5bd708b449948538dfece917f4ab926c18f492a3a43e24245",
       "target": "/Users/valentinbarko/WORK/trenervkarmane/scripts/lib/task-workspace.sh",
-      "expected_sha256": "97f25a9cac9526efd349bb842b763515cda4b676f7f08949571f00a7a2eeeca8"
+      "expected_sha256": null
     },
     {
       "source": "scripts/lib/task-workspace.sh",
@@ -257,7 +257,7 @@
       "source": "config/agent-instructions/workflows/RESOURCE_CLOSEOUT.md",
       "target": "/Users/valentinbarko/.codex/agent-instructions/workflows/RESOURCE_CLOSEOUT.md",
       "expected_sha256": null,
-      "source_sha256": "728fb2cb21c10b5e013ed95ce3940639b904043bd7bb796e9f661eeabced7a75"
+      "source_sha256": "d67460ea29df23b11f4acc3c6f3722cc3e73eda858b86f4e7f54cf4ec6d4a918"
     }
   ]
 }
