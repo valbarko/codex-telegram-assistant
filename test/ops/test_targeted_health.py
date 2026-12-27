@@ -60,6 +60,10 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(rules.count('delete table'), 1)
         self.assertNotIn('inet telo_ci', rules)
         self.assertIn('3306', rules)
+        for network in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16',
+                        'fc00::/7', 'fe80::/10'):
+            self.assertIn(network, rules)
+        self.assertLess(rules.index('127.0.0.53'), rules.index('10.0.0.0/8'))
         self.assertLess(rules.index('41001'), rules.index('32768-60999'))
         self.assertIn('meta skuid 999 fib daddr type local reject', rules)
         for uid, ports in [(0, set()), (7, {99999})]:

@@ -267,3 +267,10 @@ library atomically under the same lock only if the installed digest still
 matches the deployment receipt. Remove only the new network table and test
 instance after confirming they have no remaining consumers. Do not use global
 queue reconciliation for a targeted rollback.
+
+This persistent listener is for the private owner-only repository. Keep fork
+workflows disabled. Its jobs share the service identity with the listener.
+Never admit untrusted code or rely on labels as a security boundary. The hook
+also checks the actor, event and exact workflow ref. Disable the routing variable
+before expanding access, accepting other automation accounts or changing the
+default branch. Review trust boundaries before re-enabling it.
