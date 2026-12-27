@@ -1,0 +1,52 @@
+[Unit]
+Description=Telo bounded server checks (shared heavy queue)
+StartLimitIntervalSec=0
+After=network-online.target telo-targeted-network.service telo-targeted-mysql.service telo-targeted-health.service
+Requires=telo-targeted-network.service telo-targeted-mysql.service
+Wants=network-online.target telo-targeted-health.timer telo-targeted-health.service
+ConditionPathExists=!/var/lib/telo-targeted-health/blocked
+
+[Service]
+Type=simple
+User=telo-ci-targeted
+Group=telo-ci-targeted
+SupplementaryGroups=shared-ci-queue telo-targeted-mysql
+WorkingDirectory=/opt/actions-runner-val-ci/telo-targeted
+EnvironmentFile=/etc/telo-targeted-mysql/runner.env
+Environment=TELO_CI_TARGETED=1
+Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=/usr/local/libexec/shared-ci-queue-hook.sh
+Environment=SHARED_CI_QUEUE_UNIT=telo-ci-targeted.service
+ExecStartPre=/usr/bin/python3 -ISB /usr/local/libexec/telo-targeted-health.py preflight
+ExecStart=/opt/actions-runner-val-ci/telo-targeted/runsvc.sh
+Restart=always
+RestartSec=15
+TimeoutStopSec=90
+KillMode=control-group
+Slice=system-valci.slice
+CPUAccounting=yes
+CPUWeight=20
+MemoryAccounting=yes
+MemoryHigh=1100M
+MemoryMax=1400M
+IOWeight=20
+TasksMax=192
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+ReadWritePaths=/opt/actions-runner-val-ci/telo-targeted /var/lib/telo-ci-targeted /run/shared-ci-queue/telo-ci-targeted.service
+InaccessiblePaths=-/srv -/var/log -/etc/mysql -/etc/tvk-ci-mysql -/etc/telo-targeted-mysql -/var/lib/mysql -/var/lib/tvk-ci-mysql -/var/lib/telo-targeted-mysql -/run/mysqld -/run/tvk-ci-mysql -/run/telo -/run/telo-events -/run/docker.sock -/run/containerd -/run/php -/etc/caddy -/var/lib/telo-ci -/var/lib/telo-ci-light
+InaccessiblePaths=-/opt/actions-runner-val-ci/telo -/opt/actions-runner-val-ci/telo-light -/opt/actions-runner-val-ci/tvk -/opt/actions-runner-val-ci/gmk -/opt/actions-runner-val-ci/ddxmoremall
+
+[Install]
+WantedBy=multi-user.target

@@ -267,6 +267,134 @@ class QueueTests(unittest.TestCase):
             if path.name == '95-shared-ci-queue.conf':
                 self.assertIn(b'ACTIONS_RUNNER_HOOK_JOB_STARTED=' + str(queue.HOOK).encode(), content)
 
+    def test_targeted_heartbeat_precedes_slot_claim(self):
+        sample = types.SimpleNamespace(st_mode=0o100644, st_uid=0, st_mtime=100)
+        path = Mock()
+        path.lstat.return_value = sample
+        with patch.object(queue.time, 'time', return_value=144):
+            self.assertTrue(queue.targeted_ready(path))
+            sample.st_mode = 0o100666
+            self.assertFalse(queue.targeted_ready(path))
+            sample.st_mode = 0o100644
+            sample.st_mtime = 99
+            self.assertFalse(queue.targeted_ready(path))
+        with patch.object(queue, 'targeted_ready', return_value=False), \
+                patch.object(queue, 'open_root_lock', return_value=os.open(self.root, os.O_RDONLY)), \
+                patch.object(queue, 'open_lock') as slots:
+            with self.assertRaisesRegex(RuntimeError, 'paused'):
+                queue.try_admit(dict(self.context, unit=queue.TARGETED))
+            slots.assert_not_called()
+
+    def test_targeted_is_heavy_and_only_approved_pairs_are_admitted(self):
+        context = {**self.context, 'unit': queue.TARGETED}
+        for workflow, job in queue.TARGETED_JOBS:
+            with patch.object(queue, 'worker_context', return_value={**context, 'workflow': workflow, 'job': job}), \
+                    patch.object(queue, 'acquire', return_value=2) as acquire:
+                queue.hook()
+                acquire.assert_called_once()
+        for workflow, job in [('Site placeholder', 'validate'), ('check', 'replay'), ('Targeted pilot', 'check'), ('', '')]:
+            with patch.object(queue, 'worker_context', return_value={**context, 'workflow': workflow, 'job': job}), \
+                    patch.object(queue, 'acquire') as acquire:
+                with self.assertRaisesRegex(RuntimeError, 'not allowed'):
+                    queue.hook()
+                acquire.assert_not_called()
+
+    def test_targeted_worker_checks_user_repository_and_cgroup(self):
+        group = '/system.slice/system-valci.slice/' + queue.TARGETED
+        worker = {'pid': 123, 'start': 456, 'comm': 'Runner.Worker', 'group': group}
+        env = {'SHARED_CI_QUEUE_UNIT': queue.TARGETED, 'GITHUB_REPOSITORY': 'valbarko/telovporiadke',
+               'RUNNER_TRACKING_ID': 'marker', 'GITHUB_WORKFLOW': 'check', 'GITHUB_JOB': 'check'}
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(queue.pwd, 'getpwnam', return_value=types.SimpleNamespace(pw_uid=42)) as user, \
+                patch.object(queue.os, 'geteuid', return_value=42), \
+                patch.object(queue, 'read_process', return_value=worker):
+            self.assertEqual(queue.worker_context()['unit'], queue.TARGETED)
+            user.assert_called_with('telo-ci-targeted')
+            os.environ['GITHUB_REPOSITORY'] = 'valbarko/other'
+            with self.assertRaisesRegex(RuntimeError, 'repository mismatch'):
+                queue.worker_context()
+            os.environ['GITHUB_REPOSITORY'] = 'valbarko/telovporiadke'
+            worker['group'] = '/system.slice/other.service'
+            with self.assertRaisesRegex(RuntimeError, 'outside expected'):
+                queue.worker_context()
+        with patch.dict(os.environ, env, clear=True), \
+                patch.object(queue.pwd, 'getpwnam', return_value=types.SimpleNamespace(pw_uid=42)), \
+                patch.object(queue.os, 'geteuid', return_value=43):
+            with self.assertRaisesRegex(RuntimeError, 'identity'):
+                queue.worker_context()
+
+    def test_targeted_lease_participates_in_latches_and_recovery(self):
+        (queue.ROOT / queue.TARGETED).mkdir()
+        context = {**self.context, 'unit': queue.TARGETED,
+                   'worker': {**self.context['worker'], 'group': '/system.slice/system-valci.slice/' + queue.TARGETED}}
+        queue.write_state(context, 'incident', 'orphaned-payload')
+        with self.assertRaisesRegex(RuntimeError, 'Unreleased CI lease'):
+            queue.check_latches(allow_active=True, requesting_unit=self.unit)
+        guard = os.open(self.root / 'guard', os.O_CREAT | os.O_RDONLY, 0o600)
+        slot = os.open(self.root / 'slot', os.O_CREAT | os.O_RDONLY, 0o600)
+        fake = types.SimpleNamespace(properties=lambda u: {'ActiveState': 'active', 'FreezerState': 'running'}, run=Mock())
+        with patch.object(queue, 'optional_loaded', return_value=True), \
+                patch.object(queue, 'open_root_lock', return_value=guard), patch.object(queue, 'open_lock', return_value=slot), \
+                patch.object(queue, 'budget_module', return_value=fake), patch.object(queue, 'same_process', return_value=False), \
+                patch.object(queue, 'marker_processes', return_value=[]):
+            self.assertEqual(queue.recover(queue.TARGETED), {'recovered': queue.TARGETED})
+        self.assertEqual(fake.run.call_args_list[0].args, ('systemctl', 'freeze', queue.TARGETED))
+        self.assertEqual(fake.run.call_args_list[1].args, ('systemctl', 'thaw', queue.TARGETED))
+        self.assertEqual(queue.load_state(queue.TARGETED)['status'], 'released')
+        queue.check_latches()
+
+    def test_optional_unit_absent_or_loaded_and_errors_are_distinguished(self):
+        for state, expected in [('not-found', False), ('loaded', True)]:
+            result = types.SimpleNamespace(stdout=state + '\n', check_returncode=Mock())
+            with patch.object(queue.subprocess, 'run', return_value=result):
+                self.assertEqual(queue.optional_loaded(queue.TARGETED), expected)
+        result = types.SimpleNamespace(stdout='', check_returncode=Mock(side_effect=RuntimeError('systemctl failed')))
+        with patch.object(queue.subprocess, 'run', return_value=result):
+            with self.assertRaisesRegex(RuntimeError, 'systemctl failed'):
+                queue.optional_loaded(queue.TARGETED)
+        with patch.object(queue, 'optional_loaded', return_value=False):
+            self.assertFalse(queue.runtime_enabled(queue.TARGETED))
+            with self.assertRaisesRegex(RuntimeError, 'absent'):
+                queue.recover(queue.TARGETED)
+
+    def test_targeted_runtime_requires_hook_unit_and_group(self):
+        process = queue.PROC / '123'
+        process.mkdir()
+        (process / 'environ').write_bytes(
+            b'ACTIONS_RUNNER_HOOK_JOB_STARTED=' + str(queue.HOOK).encode() + b'\0'
+            + b'SHARED_CI_QUEUE_UNIT=' + queue.TARGETED.encode() + b'\0')
+        (process / 'status').write_text('Groups:\t55 66\n')
+        fake = types.SimpleNamespace(properties=lambda u: {'MainPID': '123'})
+        with patch.object(queue, 'optional_loaded', return_value=True), \
+                patch.object(queue, 'budget_module', return_value=fake), \
+                patch.object(queue.grp, 'getgrnam', return_value=types.SimpleNamespace(gr_gid=55)):
+            self.assertTrue(queue.runtime_enabled(queue.TARGETED))
+            (process / 'status').write_text('Groups:\t66\n')
+            self.assertFalse(queue.runtime_enabled(queue.TARGETED))
+            (process / 'status').write_text('Groups:\t55\n')
+            (process / 'environ').write_bytes(b'SHARED_CI_QUEUE_UNIT=other\0')
+            self.assertFalse(queue.runtime_enabled(queue.TARGETED))
+
+    def test_targeted_is_never_installed_or_reconciled_by_shared_management(self):
+        files = queue.installed_files()
+        self.assertFalse(any(queue.TARGETED in str(p) for p in files))
+        self.assertFalse(any(queue.TARGETED.encode() in content for path, content in files.items() if path != queue.LIBRARY))
+        fake = types.SimpleNamespace(UNITS=list(queue.RUNNERS), SLICE='system-valci.slice',
+                                     properties=lambda u: {}, in_target=lambda s, t: True,
+                                     reconcile=Mock(return_value={'pending': [], 'migrated': []}))
+        with patch.object(queue, 'budget_module', return_value=fake), patch.object(queue, 'runtime_enabled', return_value=False):
+            queue.reconcile()
+        self.assertNotIn(queue.TARGETED, fake.reconcile.call_args.kwargs['restart_units'])
+
+    def test_shared_rollback_refuses_while_targeted_is_provisioned_or_has_state(self):
+        with patch.object(queue, 'optional_loaded', return_value=True):
+            with self.assertRaisesRegex(RuntimeError, 'Deprovision'):
+                queue.rollback(self.root / 'unused')
+        (queue.ROOT / queue.TARGETED).mkdir()
+        with patch.object(queue, 'optional_loaded', return_value=False):
+            with self.assertRaisesRegex(RuntimeError, 'Deprovision'):
+                queue.rollback(self.root / 'unused')
+
 
 if __name__ == '__main__':
     unittest.main()
