@@ -22,6 +22,16 @@ class TargetedTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     db.require_host()
 
+    def test_server_compatibility_is_checked_before_provisioning(self):
+        self.assertIn('Environment=LD_LIBRARY_PATH=' + db.LIBRARIES, db.unit_text())
+        self.assertNotIn('LD_LIBRARY_PATH', db.clean_env())
+        with patch.object(db.subprocess, 'run', return_value=SimpleNamespace(returncode=127)) as call:
+            with self.assertRaisesRegex(RuntimeError, 'compatibility'):
+                db.verify_binary()
+            self.assertEqual(call.call_args.kwargs['env']['LD_LIBRARY_PATH'], db.LIBRARIES)
+        with patch.object(db.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout=b'Ver 8.4.11')):
+            db.verify_binary()
+
     def test_service_isolated(self):
         unit = db.unit_text()
         for option in ['PrivateNetwork=yes', 'RestrictAddressFamilies=AF_UNIX', 'IPAddressDeny=any',
