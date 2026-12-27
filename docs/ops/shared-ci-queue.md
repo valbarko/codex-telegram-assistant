@@ -250,8 +250,11 @@ directory or reset the primary listener's registration.
 The timer updates a root-owned heartbeat every 15 seconds. The hook checks it
 on each attempt. A stale signal, loss of isolation, missing socket, API incident,
 low memory, OOM or a burst of 5xx responses closes admission. The latency rule
-compares two consecutive active five-minute windows against similar-volume
-idle windows with at least 20 successes. The threshold is a 15% p95 increase.
+compares two consecutive five-minute windows against similar-volume idle
+windows. Each active window needs 20 successful responses during observed
+worker activity. Earlier requests cannot trigger the latency rule. Volume and
+5xx checks still cover the whole window. Idle references need 20 successes.
+The threshold is a p95 increase greater than 15%.
 A quiet service may not have enough data. Check the sample counts separately.
 A blocked listener drains before stopping. Inspect the reason and the queue
 before rearming. Keep the latch until the cause is resolved and check the
