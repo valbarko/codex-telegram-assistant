@@ -39,8 +39,17 @@ RUNNERS = {
     'actions.runner.valbarko-gde-moi-klienty.gmk-val-ci-gmk.service': ('valci', 'valbarko/gde-moi-klienty'),
     'actions.runner.valbarko-ddxmoremall.gmk-val-ci-ddxmoremall.service': ('valci', 'valbarko/ddxmoremall'),
 }
+# Provisioned independently. Never include these units in install/reconcile or
+# the shared budget's lifecycle operations.
+TARGETED = 'telo-ci-targeted.service'
+OPTIONAL_RUNNERS = {TARGETED: ('telo-ci-targeted', 'valbarko/telovporiadke')}
+TARGETED_JOBS = {('check', 'check'), ('Targeted pilot', 'replay')}
 LIGHT = {('valbarko/vbclub-training', 'CI', 'classify'),
          ('valbarko/telovporiadke', 'Site placeholder', 'validate')}
+
+
+def queue_runners() -> dict:
+    return {**RUNNERS, **OPTIONAL_RUNNERS}
 
 
 def now() -> str:
@@ -95,7 +104,7 @@ def marker_processes(context: dict) -> list[int]:
 
 
 def state_path(unit: str) -> Path:
-    if unit not in RUNNERS:
+    if unit not in queue_runners():
         raise RuntimeError('Unknown CI unit')
     return ROOT / unit / 'state.json'
 
@@ -138,7 +147,7 @@ def load_state(unit: str) -> dict | None:
 
 def check_latches(allow_active: bool = False, requesting_unit: str = '') -> None:
     occupied = set()
-    for unit in RUNNERS:
+    for unit in queue_runners():
         value = load_state(unit)
         if value and value['status'] != 'released':
             slot = value.get('slot', 1)  # Existing keepers use the original slot.
@@ -200,10 +209,11 @@ def configure_slots(slots: int) -> dict:
 
 def worker_context() -> dict:
     unit = os.environ.get('SHARED_CI_QUEUE_UNIT', '')
-    if unit not in RUNNERS or os.geteuid() != pwd.getpwnam(RUNNERS[unit][0]).pw_uid:
+    runners = queue_runners()
+    if unit not in runners or os.geteuid() != pwd.getpwnam(runners[unit][0]).pw_uid:
         raise RuntimeError('Unexpected queue identity')
     repository = os.environ.get('GITHUB_REPOSITORY', '')
-    if repository != RUNNERS[unit][1]:
+    if repository != runners[unit][1]:
         raise RuntimeError('Runner repository mismatch')
     marker = os.environ.get('RUNNER_TRACKING_ID', '')
     if not marker or len(marker) > 200 or '\0' in marker:
@@ -223,11 +233,22 @@ def worker_context() -> dict:
     raise RuntimeError('No Runner.Worker ancestor')
 
 
+def targeted_ready(path=Path('/run/telo-targeted-health/ready')):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    return (stat.S_ISREG(info.st_mode) and info.st_uid == 0 and not info.st_mode & 0o022
+            and 0 <= time.time() - info.st_mtime < 45)
+
+
 def try_admit(context: dict) -> int | None:
     guard = open_root_lock('admission.lock')
     try:
         fcntl.flock(guard, fcntl.LOCK_EX)
         check_latches(allow_active=True, requesting_unit=context['unit'])
+        if context['unit'] == TARGETED and not targeted_ready():
+            raise RuntimeError('Targeted CI paused by host health guard')
         for slot in range(1, read_capacity() + 1):
             fd = open_lock(slot)
             try:
@@ -320,6 +341,13 @@ def start_keeper(fd: int, context: dict) -> None:
 
 def hook() -> None:
     context = worker_context()
+    if context['unit'] in OPTIONAL_RUNNERS:
+        if (context['workflow'], context['job']) not in TARGETED_JOBS:
+            raise RuntimeError('Workflow/job not allowed on targeted CI runner')
+        # Targeted jobs always take a heavy slot, even if a light rule is added.
+        slot = acquire(context)
+        print(f'Shared CI: heavy-job slot {slot} acquired', flush=True)
+        return
     if (context['repository'], context['workflow'], context['job']) in LIGHT:
         print('Shared CI: lightweight job, heavy slot not required', flush=True)
         return
@@ -338,7 +366,22 @@ def budget_module():
     return module
 
 
+def optional_loaded(unit: str) -> bool:
+    """An absent independently provisioned unit is normal; other errors are not."""
+    result = subprocess.run(['systemctl', 'show', unit, '-p', 'LoadState', '--value'],
+                            capture_output=True, text=True, timeout=60)
+    state = result.stdout.strip()
+    if state == 'not-found':
+        return False
+    result.check_returncode()
+    if state != 'loaded':
+        raise RuntimeError('Unexpected unit load state: ' + unit + ': ' + state)
+    return True
+
+
 def runtime_values(unit: str) -> tuple[int, list[bytes]]:
+    if unit in OPTIONAL_RUNNERS and not optional_loaded(unit):
+        return 0, []
     module = budget_module()
     pid = int(module.properties(unit)['MainPID'])
     if not pid:
@@ -446,8 +489,10 @@ def reconcile(enabled: bool = True) -> dict:
 
 
 def recover(unit: str) -> dict:
-    if unit not in RUNNERS:
+    if unit not in queue_runners():
         raise RuntimeError('Recovery is restricted to managed CI units')
+    if unit in OPTIONAL_RUNNERS and not optional_loaded(unit):
+        raise RuntimeError('Targeted CI unit is absent; inspect provisioning before recovery')
     guard = open_root_lock('admission.lock')
     fd = None
     module, frozen = budget_module(), False
@@ -480,6 +525,10 @@ def recover(unit: str) -> dict:
 
 def rollback(backup: Path) -> dict:
     module = budget_module()
+    # The independent listener may reference the shared executable on its next
+    # start even when it is currently inactive. Require separate deprovisioning.
+    if any(optional_loaded(u) or (ROOT / u).exists() for u in OPTIONAL_RUNNERS):
+        raise RuntimeError('Deprovision and inspect targeted CI before shared queue rollback')
     if backup.parent != BACKUPS or not backup.name.startswith('shared-ci-queue-') or backup.is_symlink():
         raise RuntimeError('Unexpected backup path')
     saved = json.loads((backup / 'manifest.json').read_text())
@@ -506,7 +555,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['hook', 'keep', 'install', 'reconcile', 'status', 'recover', 'rollback', 'configure'])
     parser.add_argument('--backup', type=Path)
-    parser.add_argument('--unit', choices=list(RUNNERS))
+    parser.add_argument('--unit', choices=list(queue_runners()))
     parser.add_argument('--slots', type=int, choices=range(1, MAX_SLOTS + 1))
     for name in ['lock-fd', 'context-fd', 'ready-fd']:
         parser.add_argument('--' + name, type=int)
@@ -535,8 +584,8 @@ def main() -> None:
             parser.error('--slots required')
         result = configure_slots(args.slots)
     else:
-        result = {'slots': read_capacity(), 'runtime_enabled': {u: runtime_enabled(u) for u in RUNNERS},
-                  'leases': {u: {k: v for k, v in (load_state(u) or {}).items() if k != 'tracking_id'} for u in RUNNERS}}
+        result = {'slots': read_capacity(), 'runtime_enabled': {u: runtime_enabled(u) for u in queue_runners()},
+                  'leases': {u: {k: v for k, v in (load_state(u) or {}).items() if k != 'tracking_id'} for u in queue_runners()}}
     print(json.dumps(result, indent=2))
 
 

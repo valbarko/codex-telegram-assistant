@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the admission heartbeat for bounded Telo checks
+
+[Timer]
+OnBootSec=45
+OnUnitActiveSec=15
+AccuracySec=1
+
+[Install]
+WantedBy=timers.target

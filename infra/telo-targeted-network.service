@@ -1,0 +1,16 @@
+[Unit]
+Description=Isolate only the targeted CI account from local network services
+After=network-online.target nftables.service
+Before=telo-ci-targeted.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+StateDirectory=telo-targeted-health
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -ISB /usr/local/libexec/telo-targeted-health.py network
+ProtectHome=yes
+ProtectSystem=strict
+NoNewPrivileges=yes
+PrivateTmp=yes
+CapabilityBoundingSet=CAP_NET_ADMIN

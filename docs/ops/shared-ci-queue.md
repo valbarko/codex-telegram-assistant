@@ -1,8 +1,7 @@
 # Shared heavy CI admission on the current VPS
 
-The four existing repository listeners keep their identities, work directories,
-labels, unprivileged users and workflow steps. A root-installed STARTED hook
-admits up to two heavy jobs across all four listeners. Production deploy is not hooked.
+The original repository listeners keep their identities and work directories. A root-installed STARTED hook
+admits up to two heavy jobs across the shared host. Production deploy is not hooked.
 The existing two-core/3 GiB high/4 GiB maximum shared cgroup budget stays in force.
 
 Only the exact `vbclub-training / CI / classify` and
@@ -13,8 +12,32 @@ waiting message, not necessarily a queued workflow. The wait is bounded to
 the workflow's own timeout or cancellation. There is no separate 30-minute
 queue failure. Progress includes elapsed wait once a minute. Telo's workflow
 has a separate 180-minute overall guard; other workflows retain their own guards.
-Repository listeners remain repository-specific: this adds cross-project
-parallelism, not another listener for two simultaneous jobs in the same repository.
+All registrations remain repository-specific.
+
+## Independently provisioned targeted listener
+
+The optional `telo-ci-targeted.service` runs as `telo-ci-targeted` for
+`valbarko/telovporiadke`. It shares the same heavy slots and has no light bypass.
+Only `check / check` and `Targeted pilot / replay` workflow/job pairs are
+accepted on this unit. All other pairs fail before acquiring a slot. The
+normal Worker identity, repository and cgroup checks also apply.
+
+Provision this listener separately before starting it. Its cgroup must be
+`/system.slice/system-valci.slice/telo-ci-targeted.service`. Give only its
+service `SupplementaryGroups=shared-ci-queue`, the same
+`ACTIONS_RUNNER_HOOK_JOB_STARTED` path, and
+`SHARED_CI_QUEUE_UNIT=telo-ci-targeted.service`. Create its per-unit state
+directory under `/run/shared-ci-queue` with the same tmpfiles ownership and
+mode as the existing units, using `telo-ci-targeted` as owner. Preserve the
+existing lock inodes and two-slot policy. Provisioning must also arrange the
+runner's repository, labels and least-privilege service restrictions.
+
+The shared installer and reconciler do not install, restart or remove this
+unit. Status includes its lease and runtime hook state when present. Recovery
+accepts `--unit telo-ci-targeted.service` and applies the same frozen-worker
+and descendant checks as for the original listeners. Shared rollback refuses
+while the optional unit or its state directory exists. Deprovision and inspect
+the targeted listener separately before attempting shared rollback.
 
 ## Lifetime and failure policy
 
@@ -192,3 +215,55 @@ Preserve their evidence and remove only their owned units, processes and group.
 The executable fixture copy is staged under `/var/lib` because `/run` is
 mounted noexec on this host. Evidence defaults to `.private/reports/ci-queue-linux`
 and can be directed outside the task checkout with `--output` before closeout.
+
+## Targeted deployment and rollback
+
+Stage only the reviewed, merged queue library, the two Python programs and
+installer from `scripts/ops/targeted`, and the four targeted unit files
+from `infra` as regular files in a fresh root-only directory. Compare every
+file to its source checksum. Do not execute anything from a runner checkout.
+Take a host/queue snapshot first. Require both existing slots, healthy apps,
+no incident lease, an idle queue at the library handoff and adequate free space.
+A partial installation requires inspection. Never adopt an existing data
+directory or reset the primary listener's registration.
+
+1. Run `python3 -ISB telo-targeted-db.py --install`, then `--check`.
+   Use a new socket-only MySQL instance with private bootstrap and a fresh
+   password. Confirm database identity, grants and disabled binary logging.
+2. Run `bash install-listener.sh`. This checks the pinned distribution and
+   base library, creates the service identity and config, and updates only
+   the queue program under its existing admission lock. Keep `queue.original`
+   for rollback. Remove the verified distribution archive after extraction.
+3. Register once as the new unprivileged user in the new runner directory
+   with a fresh repository registration token passed through stdin to an
+   isolated process environment. Never persist the token or reuse credentials.
+   Give the new registration only the two custom labels `telo-targeted-pilot`
+   and `telo-targeted`. Add `telo-targeted` to the primary without removing
+   its existing labels. Run `systemctl enable --now telo-ci-targeted.service`.
+4. Verify the UID, PID, cgroup, socket access, independent network table,
+   fresh heartbeat, status and two-slot ceiling. Compare the same main tree
+   and command digest on both registrations using the read-only pilot workflow.
+   Include a deliberate regression, overlapping jobs and offline fallback.
+   Only then enable the repository routing variable. Reassess after 20 eligible
+   checks with at least five overlaps, including the sibling queues.
+
+The timer updates a root-owned heartbeat every 15 seconds. The hook checks it
+on each attempt. A stale signal, loss of isolation, missing socket, API incident,
+low memory, OOM or a burst of 5xx responses closes admission. The latency rule
+compares two consecutive active five-minute windows against similar-volume
+idle windows with at least 20 successes. The threshold is a 15% p95 increase.
+A quiet service may not have enough data. Check the sample counts separately.
+A blocked listener drains before stopping. Inspect the reason and the queue
+before rearming. Keep the latch until the cause is resolved and check the
+worker and descendants before touching an incident lease.
+
+To roll back, disable the repository variable, drain and stop the targeted
+service and its timer, and leave the primary label available for queued jobs.
+Check the original listeners, leases and apps. The optional mapping is safe
+while inactive. For full removal, remove only the new registration and its
+units after checking for workers and preserving the evidence. Remove the
+dedicated tmpfiles entry and released state. Restore the exact previous queue
+library atomically under the same lock only if the installed digest still
+matches the deployment receipt. Remove only the new network table and test
+instance after confirming they have no remaining consumers. Do not use global
+queue reconciliation for a targeted rollback.

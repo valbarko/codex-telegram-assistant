@@ -1,0 +1,80 @@
+"""Admission fails closed and leaves the original queue untouched."""
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+FILE = Path(__file__).resolve().parents[2] / 'scripts/ops/targeted/telo-targeted-health.py'
+spec = importlib.util.spec_from_file_location('health', FILE)
+health = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(health)
+
+
+class HealthTests(unittest.TestCase):
+    def test_api_unavailable_or_stale(self):
+        data = dict(last_check=dict(ts=100, api=True, db=True, queue=0),
+                    active={}, log_failures=0, error_window=dict(active=[]))
+        self.assertTrue(health.healthy(data, 148))
+        self.assertFalse(health.healthy(data, 160))
+        self.assertFalse(health.healthy(data, 90))
+        for key in ['api', 'db', 'queue']:
+            altered = dict(data['last_check'])
+            altered[key] = not altered[key]
+            self.assertFalse(health.healthy(dict(data, last_check=altered), 135))
+        for mutation in [dict(active={'incident': 1}), dict(log_failures=1),
+                         dict(error_window={'active': ['timeout']})]:
+            self.assertFalse(health.healthy(dict(data, **mutation), 120))
+
+    def test_comparable_nonoverlapping_windows(self):
+        base = dict(n=100, total=100, busy=False, p95=100, errors=0, end=300)
+        a = dict(base, busy=True, end=600, p95=120)
+        b = dict(a, end=900)
+        self.assertEqual(health.regression([base, a, b]), 'p95')
+        for change in [dict(p95=112), dict(n=16), dict(end=1200), dict(busy=False), dict(n=500)]:
+            self.assertIsNone(health.regression([base, a, dict(b, **change)]))
+        self.assertIsNone(health.regression([a, b]))
+        self.assertEqual(health.regression([dict(base, errors=3)]), '5xx')
+
+    def test_sticky_drain_on_monitor_failure(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            ready = root / 'ready'
+            ready.touch()
+            with patch.object(health, 'PRIVATE', root), patch.object(health, 'READY', ready), \
+                    patch.object(health, 'SLICE', root), patch.object(health, 'run') as command, \
+                    patch.object(health, 'measure', side_effect=ValueError) as read, \
+                    patch.object(health, 'has_worker', side_effect=[True, False]):
+                (root / health.UNIT).mkdir()
+                health.monitor()
+                self.assertFalse(ready.exists())
+                command.assert_not_called()
+                health.monitor()
+                read.assert_called_once()
+                command.assert_called_once_with(['systemctl', 'stop', '--no-block', health.UNIT])
+
+    def test_network_only_applies_to_one_account(self):
+        rules = health.rules(999, {41001}, True)
+        self.assertEqual(rules.count('delete table'), 1)
+        self.assertNotIn('inet telo_ci', rules)
+        self.assertIn('3306', rules)
+        self.assertLess(rules.index('41001'), rules.index('32768-60999'))
+        self.assertIn('meta skuid 999 fib daddr type local reject', rules)
+        for uid, ports in [(0, set()), (7, {99999})]:
+            with self.assertRaises(ValueError):
+                health.rules(uid, ports, False)
+
+    def test_only_bounded_aggregate_is_retained(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'log'
+            row = dict(ts=450, request={'uri': '/api/example?private=1'}, status=200, duration=.345)
+            path.write_text(''.join(json.dumps(dict(row, **x)) + '\n' for x in [
+                {}, dict(status=503), dict(ts=600), dict(request={'uri': '/other'})]))
+            self.assertEqual(health.sample('tvk', path, 300, 600),
+                             {'n': 1, 'total': 2, 'p95': 345, 'errors': 1})
+
+
+if __name__ == '__main__':
+    unittest.main()
