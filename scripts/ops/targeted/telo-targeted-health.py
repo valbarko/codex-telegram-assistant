@@ -42,7 +42,8 @@ def rules(uid, ports, exists):
   meta skuid {uid} fib daddr type local tcp dport {{ {deny} }} reject
   meta skuid {uid} ip daddr 127.0.0.1 tcp dport 32768-60999 accept
   meta skuid {uid} fib daddr type local reject
-  meta skuid {uid} ip daddr 169.254.0.0/16 reject
+  meta skuid {uid} ip daddr {{ 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 }} reject
+  meta skuid {uid} ip6 daddr {{ fc00::/7, fe80::/10 }} reject
  }}
 }}
 '''
@@ -71,6 +72,8 @@ def preflight():
                  '/var/lib/telo-ci/test.env', '/srv/inyourbody', '/etc/telo-targeted-mysql/root-client.cnf']:
         if os.access(path, os.R_OK):
             raise RuntimeError('Inaccessible path visible')
+    if os.environ.get('TELO_CI_TARGETED') != '1':
+        raise RuntimeError('Missing targeted plan guard')
     if os.environ.get('TELO_TEST_DB_SOCKET') != '/run/telo-targeted-mysql/mysql.sock':
         raise RuntimeError('Unexpected test socket')
     for port in (22, 443, 3306):

@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import pwd
+import re
 import select
 import shlex
 import socket
@@ -339,10 +340,30 @@ def start_keeper(fd: int, context: dict) -> None:
         os.close(ready_r)
 
 
+def trusted_targeted_job(context: dict, env) -> bool:
+    # Private, owner-only repository. Refuse unexpected actors, workflows and
+    # references before allowing the job to acquire a slot or run any steps.
+    pair = context['workflow'], context['job']
+    if (pair not in TARGETED_JOBS or env.get('GITHUB_ACTOR') != 'valbarko'
+            or env.get('TELO_CI_TARGETED') != '1'):
+        return False
+    event, ref = env.get('GITHUB_EVENT_NAME'), env.get('GITHUB_REF', '')
+    if pair == ('Targeted pilot', 'replay'):
+        filename = 'targeted-pilot.yml'
+        allowed = event == 'workflow_dispatch' and ref == 'refs/heads/main'
+    else:
+        filename = 'check.yml'
+        allowed = ((event == 'push' and ref == 'refs/heads/main') or
+                   (event == 'pull_request' and env.get('GITHUB_BASE_REF') == 'main'
+                    and re.fullmatch(r'refs/pull/[1-9][0-9]*/merge', ref)))
+    expected = f'valbarko/telovporiadke/.github/workflows/{filename}@{ref}'
+    return bool(allowed and env.get('GITHUB_WORKFLOW_REF') == expected)
+
+
 def hook() -> None:
     context = worker_context()
     if context['unit'] in OPTIONAL_RUNNERS:
-        if (context['workflow'], context['job']) not in TARGETED_JOBS:
+        if not trusted_targeted_job(context, os.environ):
             raise RuntimeError('Workflow/job not allowed on targeted CI runner')
         # Targeted jobs always take a heavy slot, even if a light rule is added.
         slot = acquire(context)

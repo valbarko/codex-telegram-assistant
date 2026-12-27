@@ -288,7 +288,11 @@ class QueueTests(unittest.TestCase):
     def test_targeted_is_heavy_and_only_approved_pairs_are_admitted(self):
         context = {**self.context, 'unit': queue.TARGETED}
         for workflow, job in queue.TARGETED_JOBS:
-            with patch.object(queue, 'worker_context', return_value={**context, 'workflow': workflow, 'job': job}), \
+            env = dict(GITHUB_ACTOR='valbarko', TELO_CI_TARGETED='1', GITHUB_REF='refs/heads/main',
+                       GITHUB_EVENT_NAME='push' if job == 'check' else 'workflow_dispatch')
+            file = 'check.yml' if job == 'check' else 'targeted-pilot.yml'
+            env['GITHUB_WORKFLOW_REF'] = f'valbarko/telovporiadke/.github/workflows/{file}@refs/heads/main'
+            with patch.dict(os.environ, env, clear=True), patch.object(queue, 'worker_context', return_value={**context, 'workflow': workflow, 'job': job}), \
                     patch.object(queue, 'acquire', return_value=2) as acquire:
                 queue.hook()
                 acquire.assert_called_once()
@@ -298,6 +302,16 @@ class QueueTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, 'not allowed'):
                     queue.hook()
                 acquire.assert_not_called()
+
+    def test_targeted_source_and_identity(self):
+        context = dict(workflow='check', job='check')
+        env = dict(GITHUB_ACTOR='valbarko', TELO_CI_TARGETED='1', GITHUB_EVENT_NAME='pull_request',
+                   GITHUB_REF='refs/pull/42/merge', GITHUB_BASE_REF='main',
+                   GITHUB_WORKFLOW_REF='valbarko/telovporiadke/.github/workflows/check.yml@refs/pull/42/merge')
+        self.assertTrue(queue.trusted_targeted_job(context, env))
+        for key in env:
+            self.assertFalse(queue.trusted_targeted_job(context, dict(env, **{key: 'other'})), key)
+        self.assertFalse(queue.trusted_targeted_job(dict(workflow='Targeted pilot', job='replay'), env))
 
     def test_targeted_worker_checks_user_repository_and_cgroup(self):
         group = '/system.slice/system-valci.slice/' + queue.TARGETED
