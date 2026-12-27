@@ -94,8 +94,24 @@ def healthy(data, now):
             and not data['error_window']['active'])
 
 
-def sample(name, path, start, end):
-    times, errors, count = [], 0, 0
+def activity(state, now, running):
+    # A worker observed late in a window cannot explain earlier slow requests.
+    # Record only adjacent observations. Never bridge a stopped monitor.
+    intervals = state.setdefault('intervals', [])
+    since = state.get('observed')
+    if since is not None and 0 < now - since < 45:
+        intervals.append([since, now])
+    state['observed'] = now if running else None
+    start = int(now // 300) * 300 - 300
+    state['intervals'] = [pair for pair in intervals if pair[1] > start]
+
+
+def percentile(times):
+    return sorted(times)[math.ceil(len(times) * .95)-1] if times else None
+
+
+def sample(name, path, start, end, intervals=()):
+    times, active, errors, count = [], [], 0, 0
     with path.open('rb') as stream:
         size = os.fstat(stream.fileno()).st_size
         if size > 4 * 1024**2:
@@ -119,9 +135,12 @@ def sample(name, path, start, end):
             if row['status'] >= 500:
                 errors += 1
             if 200 <= row['status'] < 300:
-                times.append(round(1000 * row['duration']))
-    return {'n': len(times), 'total': count, 'errors': errors,
-            'p95': sorted(times)[math.ceil(len(times) * .95)-1] if times else None}
+                duration = round(1000 * row['duration'])
+                times.append(duration)
+                if any(a <= ts < b for a, b in intervals):
+                    active.append(duration)
+    return {'n': len(times), 'total': count, 'errors': errors, 'p95': percentile(times),
+            'active_n': len(active), 'active_p95': percentile(active)}
 
 
 def regression(rows):
@@ -133,11 +152,11 @@ def regression(rows):
     if len(rows) < 3 or rows[-1]['end'] - rows[-2]['end'] != 300:
         return None
     for recent in rows[-2:]:
-        if not recent['busy'] or recent['n'] < 20:
+        if not recent['busy'] or recent.get('active_n', 0) < 20:
             return None
         baseline = [r['p95'] for r in rows[:-2] if not r['busy'] and r['n'] >= 20
                     and .75 * recent['n'] <= r['n'] <= 1.25 * recent['n']]
-        if not baseline or recent['p95'] <= 1.15 * sorted(baseline)[len(baseline)//2]:
+        if not baseline or recent['active_p95'] * 100 <= 115 * sorted(baseline)[len(baseline)//2]:
             return None
     return 'p95'
 
@@ -169,19 +188,27 @@ def measure(now, state):
     data = dict(line.split(':', 1) for line in Path('/proc/meminfo').read_text().splitlines())
     if int(data['MemAvailable'].split()[0]) < 512 * 1024:
         return 'memory'
+    running = has_worker()
+    activity(state, now, running)
     end = int(now // 300) * 300
+    reason = None
     if state.get('end') != end:
+        intervals = [(a, b) for a, b in state['intervals'] if a < end and b > end - 300]
+        busy = bool(intervals) or state.get('busy', False)
         for name, path in LOGS.items():
-            row = sample(name, path, end - 300, end)
+            row = sample(name, path, end - 300, end, intervals)
             history = state.setdefault(name, [])
-            history.append(dict(row, end=end, busy=state.get('busy', False)))
+            # Older versions could latch before committing the window cursor.
+            if history and history[-1]['end'] == end:
+                continue
+            history.append(dict(row, end=end, busy=busy))
             del history[:-288]
-            reason = regression(history)
-            if reason:
-                return name + '-' + reason
+            issue = regression(history)
+            if issue and not reason:
+                reason = name + '-' + issue
         state.update(end=end, busy=False)
-    state['busy'] = state.get('busy', False) or has_worker()
-    return None
+    state['busy'] = state.get('busy', False) or running
+    return reason
 
 
 def monitor():

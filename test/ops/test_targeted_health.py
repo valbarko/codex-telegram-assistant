@@ -30,13 +30,46 @@ class HealthTests(unittest.TestCase):
 
     def test_comparable_nonoverlapping_windows(self):
         base = dict(n=100, total=100, busy=False, p95=100, errors=0, end=300)
-        a = dict(base, busy=True, end=600, p95=120)
+        a = dict(base, busy=True, end=600, p95=120, active_p95=120, active_n=100)
         b = dict(a, end=900)
         self.assertEqual(health.regression([base, a, b]), 'p95')
-        for change in [dict(p95=112), dict(n=16), dict(end=1200), dict(busy=False), dict(n=500)]:
+        for change in [dict(active_p95=115), dict(active_n=16), dict(end=1200), dict(busy=False), dict(n=500)]:
             self.assertIsNone(health.regression([base, a, dict(b, **change)]))
         self.assertIsNone(health.regression([a, b]))
         self.assertEqual(health.regression([dict(base, errors=3)]), '5xx')
+
+    def test_prior_spikes_do_not_belong_to_a_late_job(self):
+        state = {}
+        for ts, busy in [(570, False), (582, True), (598, True), (612, False), (630, False)]:
+            health.activity(state, ts, busy)
+        self.assertEqual(state['intervals'], [[582, 598], [598, 612]])
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / 'log'
+            row = dict(request={'uri': '/api/example'}, status=200)
+            path.write_text(''.join(json.dumps(dict(row, ts=t, duration=ms/1000)) + '\n'
+                                    for t, ms in [(340, 26), (400, 28)] + [(550, 3)] * 18
+                                    + [(600, 20)] * 20 + [(615, 50)] * 4))
+            a = health.sample('tvk', path, 300, 600, state['intervals'])
+            b = health.sample('tvk', path, 600, 900, state['intervals'])
+        self.assertEqual((a['p95'], a['active_n'], a['active_p95']), (26, 0, None))
+        self.assertEqual((b['n'], b['active_n'], b['active_p95']), (24, 20, 20))
+        base = dict(n=20, busy=False, p95=16, end=300)
+        a.update(busy=True, end=600)
+        b.update(busy=True, end=900)
+        self.assertIsNone(health.regression([base, a, b]))
+        self.assertEqual(health.regression([base, dict(a, active_n=20, active_p95=26), b]), 'p95')
+        self.assertEqual(health.regression([base, dict(a, errors=3)]), '5xx')
+
+    def test_gaps_and_legacy_samples_are_not_active_evidence(self):
+        state = {}
+        for t in (550, 580, 675, 694):
+            health.activity(state, t, True)
+        self.assertEqual(state['intervals'], [[550, 580], [675, 694]])
+        health.activity(state, 1240, False)
+        self.assertEqual(state['intervals'], [])
+        base = dict(n=20, busy=False, p95=16, end=300)
+        old = dict(base, busy=True, p95=45, end=600, errors=0)
+        self.assertIsNone(health.regression([base, old, dict(old, end=900)]))
 
     def test_sticky_drain_on_monitor_failure(self):
         with tempfile.TemporaryDirectory() as d:
@@ -77,7 +110,7 @@ class HealthTests(unittest.TestCase):
             path.write_text(''.join(json.dumps(dict(row, **x)) + '\n' for x in [
                 {}, dict(status=503), dict(ts=600), dict(request={'uri': '/other'})]))
             self.assertEqual(health.sample('tvk', path, 300, 600),
-                             {'n': 1, 'total': 2, 'p95': 345, 'errors': 1})
+                             {'n': 1, 'total': 2, 'p95': 345, 'errors': 1, 'active_n': 0, 'active_p95': None})
 
 
 if __name__ == '__main__':
