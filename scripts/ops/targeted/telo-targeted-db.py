@@ -16,6 +16,7 @@ HOST = 'gmk-prod-1'
 ACCOUNT = 'telo-targeted-mysql'
 BASE = Path('/opt/tvk-ci-mysql/current')
 MYSQLD = BASE / 'bin/mysqld'
+LIBRARIES = f'/opt/tvk-ci-mysql/compat/lib:{BASE}/lib/private:{BASE}/lib'
 MYSQL = Path('/usr/bin/mysql')
 DATA = Path('/var/lib/telo-targeted-mysql')
 RUN = Path('/run/telo-targeted-mysql')
@@ -37,6 +38,17 @@ def require_host():
 def clean_env():
     return {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'HOME': '/nonexistent',
             'MYSQL_TEST_LOGIN_FILE': '/dev/null', 'LANG': 'C.UTF-8'}
+
+
+def server_env():
+    return dict(clean_env(), LD_LIBRARY_PATH=LIBRARIES)
+
+
+def verify_binary():
+    result = subprocess.run([str(MYSQLD), '--no-defaults', '--version'], env=server_env(),
+                            cwd='/', capture_output=True, timeout=10)
+    if result.returncode or b'Ver 8.4.' not in result.stdout:
+        raise RuntimeError('MySQL 8.4 runtime or compatibility libraries unavailable')
 
 
 def run(args, sql=None):
@@ -92,6 +104,7 @@ Group={ACCOUNT}
 Slice=system-valci.slice
 RuntimeDirectory=telo-targeted-mysql
 RuntimeDirectoryMode=0750
+Environment=LD_LIBRARY_PATH={LIBRARIES}
 ExecStart={command}
 Restart=on-failure
 RestartSec=5
@@ -169,6 +182,7 @@ def install():
             raise RuntimeError('Existing instance paths require manual inspection')
     if not MYSQLD.is_file() or not MYSQL.is_file():
         raise RuntimeError('MySQL binaries unavailable')
+    verify_binary()
     try:
         pwd.getpwnam(ACCOUNT)
     except KeyError:
@@ -197,11 +211,11 @@ def install():
     try:
         init = subprocess.run([str(MYSQLD), '--no-defaults', '--initialize-insecure', '--skip-name-resolve',
                                '--basedir=' + str(BASE), '--datadir=' + str(DATA)],
-                              preexec_fn=drop_privileges, env=clean_env(), capture_output=True)
+                              preexec_fn=drop_privileges, env=server_env(), cwd='/', capture_output=True)
         if init.returncode:
             raise RuntimeError('MySQL initialization failed')
         process = subprocess.Popen([str(MYSQLD), *options(sock)], preexec_fn=drop_privileges,
-                                   env=clean_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                                   env=server_env(), cwd='/', stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         for _ in range(120):
             if process.poll() is not None:
                 raise RuntimeError('Private bootstrap server exited')
