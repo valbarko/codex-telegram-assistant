@@ -13,16 +13,18 @@ readonly queue_before=a18c07f424188cefaea5d08a693d772d9ed5a4854287373a736c7fcaa3
 readonly version=2.338.2
 readonly distribution=actions-runner-linux-x64-$version.tar.gz
 readonly digest=baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40
-units=(telo-ci-targeted.service telo-targeted-network.service telo-targeted-health.service telo-targeted-health.timer)
+units=(telo-ci-targeted.service telo-targeted-network.service telo-targeted-health.service telo-targeted-health.timer
+       telo-ci-watch.service telo-ci-watch.timer)
 units_root=/etc/systemd/system
 state=/etc/tmpfiles.d/telo-ci-targeted.conf
 for f in "$install_root" "$home" "$state" /run/shared-ci-queue/telo-ci-targeted.service \
-         /usr/local/libexec/telo-targeted-{db,health}.py "${units[@]/#/$units_root/}"; do
+         /usr/local/libexec/telo-targeted-{db,health}.py /usr/local/libexec/telo-ci-watch.py "${units[@]/#/$units_root/}"; do
     [[ ! -e $f && ! -L $f ]] || { echo "Existing resource: $f" >&2; exit 1; }
 done
 if id "$account" >/dev/null 2>&1; then exit 1; fi
 echo "$queue_before  $library" | sha256sum -c -
 systemctl is-active --quiet system-valci.slice
+test -r /opt/telo-api-guard/current/notify.py
 python3 -ISB - <<'PY'
 import json
 from pathlib import Path
@@ -41,7 +43,7 @@ install -d -o "$account" -g "$account" -m 0700 "$install_root" "$home"
 runuser -u "$account" -- tar --no-same-owner -xz -C "$install_root" < "$distribution"
 runuser -u "$account" -- install -m 0700 "$install_root/bin/runsvc.sh" "$install_root/runsvc.sh"
 for unit in "${units[@]}"; do install -m 0644 "$unit" "$units_root/$unit"; done
-install -m 0755 telo-targeted-{health,db}.py /usr/local/libexec/
+install -m 0755 telo-targeted-{health,db}.py telo-ci-watch.py /usr/local/libexec/
 echo 'd /run/shared-ci-queue/telo-ci-targeted.service 2750 telo-ci-targeted shared-ci-queue -' > "$state"
 chmod 0644 "$state"
 systemd-tmpfiles --create "$state"
@@ -61,3 +63,5 @@ cp -p "$library" queue.original
 ) 9</run/shared-ci-queue/admission.lock
 systemctl enable --now telo-targeted-health.timer
 echo "Ready for repository-only registration. Start the new listener after registration."
+
+echo "After registration and listener checks, run systemctl enable --now telo-ci-watch.timer"

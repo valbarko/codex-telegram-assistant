@@ -218,8 +218,8 @@ and can be directed outside the task checkout with `--output` before closeout.
 
 ## Targeted deployment and rollback
 
-Stage only the reviewed, merged queue library, the two Python programs and
-installer from `scripts/ops/targeted`, and the four targeted unit files
+Stage only the reviewed, merged queue library, the three Python programs and
+installer from `scripts/ops/targeted`, and the four targeted and two CI watch unit files
 from `infra` as regular files in a fresh root-only directory. Compare every
 file to its source checksum. Do not execute anything from a runner checkout.
 Take a host/queue snapshot first. Require both existing slots, healthy apps,
@@ -241,15 +241,45 @@ directory or reset the primary listener's registration.
    and `telo-targeted`. Add `telo-targeted` to the primary without removing
    its existing labels. Run `systemctl enable --now telo-ci-targeted.service`.
 4. Verify the UID, PID, cgroup, socket access, independent network table,
-   fresh heartbeat, status and two-slot ceiling. Compare the same main tree
+   fresh heartbeat, status and two-slot ceiling. Once all three listeners
+   are online, start `telo-ci-watch.service`, inspect its state and enable
+   `systemctl enable --now telo-ci-watch.timer`. Compare the same main tree
    and command digest on both registrations using the read-only pilot workflow.
    Include a deliberate regression, overlapping jobs and offline fallback.
    Only then enable the repository routing variable. Reassess after 20 eligible
    checks with at least five overlaps, including the sibling queues.
 
-The timer updates a root-owned heartbeat every 15 seconds. The hook checks it
-on each attempt. A stale signal, loss of isolation, missing socket, API incident,
-low memory, OOM or a burst of 5xx responses closes admission. The latency rule
+### Pauses, incidents and alerts
+
+The health timer runs every 15 seconds. At admission the hook checks a
+root-owned marker under the existing lock. Its age follows the original API
+probe and must be under 45 seconds. During a transient pause the hook retries
+outside the lock, without occupying a slot. Running jobs can finish.
+
+* A single nonempty PHP queue requires two distinct healthy probes. Repeated
+  pressure, a temporary API failure or a closing worker requires four. A
+  confirmed API incident always latches. Samples must be 10–25 seconds apart.
+  Duplicates do not advance the count. The timer checks isolation, memory
+  and API windows even during a pause, then rechecks the private database,
+  isolation and fresh API data before reopening. The fourth attempted
+  automatic return in 30 minutes requires manual investigation.
+* Invalid or stale observations, incidents, database failures, lost network
+  isolation, low memory, OOM or a counter reset within a boot, latency
+  regression and 5xx bursts disable admission and persist `blocked`.
+  To drain manually use `python3 -ISB /usr/local/libexec/telo-targeted-health.py block`.
+  This revokes admission under the same lock. Never create or remove a
+  marker by hand while the listener is enabled. No timer starts a manually
+  stopped service or clears an incident or a queue lease.
+* Every 30 seconds the independent watch checks the service and listener
+  process of the primary, targeted and light runners plus targeted admission.
+  Five continuous minutes of unavailability queue one owner Telegram alert.
+  A verified return queues one recovery. Inspect `/var/lib/telo-ci-watch/state.json`
+  for timestamps, pending notifications and exhausted deliveries (eight
+  attempts per message). A gap over 90 seconds restarts the pending interval.
+  GitHub connectivity is checked separately from the Mac, even with no jobs.
+  The server has no GitHub admin token.
+
+The latency rule
 compares two consecutive five-minute windows against similar-volume idle
 windows. Each active window needs 20 successful responses during observed
 worker activity. Earlier requests cannot trigger the latency rule. Volume and
@@ -260,7 +290,26 @@ A blocked listener drains before stopping. Inspect the reason and the queue
 before rearming. Keep the latch until the cause is resolved and check the
 worker and descendants before touching an incident lease.
 
-To roll back, disable the repository variable, drain and stop the targeted
+Rearm only after the drain. Require no workers, released leases, four fresh
+healthy API probes, valid network policy and a successful private DB `--check`.
+Preserve the latch and samples in a root-only backup. For a memory event,
+verify the new baseline with the operator before resetting its counters in
+the saved state. Move only the reviewed latch aside, run the health service,
+require fresh admission and start the listener. Verify both the process and
+GitHub registration. An unresolved cause must close admission again.
+
+For an in-place upgrade, verify old and new checksums and back up the
+installed files. Install the service definitions and reload systemd. When the
+queue is idle, hold admission and both slot locks, replace the queue program
+first and the health program second using same-directory atomic renames.
+Preserve the lock inodes and both slots. Run the health service and check all
+listeners before enabling the watch. For a code rollback disable the watch,
+drain the targeted listener, check receipts and restore the old health program
+and service before the queue program under the same locks. Remove the watch
+units only after stopping its timer and letting an active observation finish.
+Keep persistent incident evidence and reload systemd.
+
+To remove the listener, disable the repository variable and watch timer, drain and stop the targeted
 service and its timer, and leave the primary label available for queued jobs.
 Check the original listeners, leases and apps. The optional mapping is safe
 while inactive. For full removal, remove only the new registration and its

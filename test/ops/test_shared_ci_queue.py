@@ -33,6 +33,10 @@ class QueueTests(unittest.TestCase):
         self.context = {'unit': self.unit, 'tracking_id': 'test-marker', 'repository': 'valbarko/telovporiadke',
                         'workflow': 'check', 'job': 'check',
                         'worker': {'pid': 123, 'start': 456, 'group': '/system.slice/system-valci.slice/' + self.unit}}
+        p = patch.object(queue, 'TARGETED_HEALTH', self.root / 'health')
+        p.start()
+        self.addCleanup(p.stop)
+        queue.TARGETED_HEALTH.mkdir()
         for unit in queue.RUNNERS:
             (queue.ROOT / unit).mkdir()
 
@@ -283,6 +287,28 @@ class QueueTests(unittest.TestCase):
                 patch.object(queue, 'open_lock') as slots:
             with self.assertRaisesRegex(RuntimeError, 'paused'):
                 queue.try_admit(dict(self.context, unit=queue.TARGETED))
+            slots.assert_not_called()
+
+    def test_verified_pause_waits_outside_locks_without_claiming_slot(self):
+        guard = self.root/'admission.lock'
+        guard.touch()
+        ctx = dict(self.context, unit=queue.TARGETED)
+        with patch.object(queue, 'open_root_lock', side_effect=lambda n: os.open(guard,os.O_RDONLY)), \
+                patch.object(queue, 'targeted_ready', side_effect=lambda p=None: p is not None), \
+                patch.object(queue, 'open_lock') as slots, patch.object(queue, 'start_keeper') as keeper:
+            self.assertIsNone(queue.try_admit(ctx))
+            with guard.open() as handle:
+                queue.fcntl.flock(handle,queue.fcntl.LOCK_EX | queue.fcntl.LOCK_NB)
+            slots.assert_not_called()
+            keeper.assert_not_called()
+
+    def test_stale_pause_or_conflicting_markers_cannot_authorize(self):
+        (queue.TARGETED_HEALTH/'paused').touch()
+        with patch.object(queue,'targeted_ready',side_effect=lambda p=None:p is None), \
+                patch.object(queue,'open_root_lock',return_value=os.open(self.root,os.O_RDONLY)), \
+                patch.object(queue,'open_lock') as slots:
+            with self.assertRaisesRegex(RuntimeError,'paused'):
+                queue.try_admit(dict(self.context,unit=queue.TARGETED))
             slots.assert_not_called()
 
     def test_targeted_is_heavy_and_only_approved_pairs_are_admitted(self):
