@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Root-owned health gate. Only aggregate counts/times survive a sample."""
 import calendar
+import fcntl
 import hashlib
 import json
 import math
@@ -8,6 +9,7 @@ import os
 from pathlib import Path
 import pwd
 import socket
+import stat
 import subprocess
 import sys
 import time
@@ -16,6 +18,9 @@ UNIT = 'telo-ci-targeted.service'
 SLICE = Path('/sys/fs/cgroup/system.slice/system-valci.slice')
 PRIVATE = Path('/var/lib/telo-targeted-health')
 READY = Path('/run/telo-targeted-health/ready')
+ADMISSION = Path('/run/shared-ci-queue/admission.lock')
+MAX_RETURNS = 3
+WINDOW = 30 * 60
 GUARD = Path('/var/lib/telo-api-guard/state.json')
 LOGS = {'telo': Path('/var/log/caddy/telovporyadke-api.log'),
         'gmk': Path('/var/log/caddy/gmk-access.log'),
@@ -64,7 +69,8 @@ def network_hash():
 
 
 def preflight():
-    if not 0 <= time.time() - READY.stat().st_mtime < 45:
+    stamp = READY.stat().st_mtime
+    if READY.with_name('paused').exists() or not 0 <= time.time() - stamp < 45:
         raise RuntimeError('No fresh admission heartbeat')
     if os.getuid() != pwd.getpwnam('telo-ci-targeted').pw_uid:
         raise RuntimeError('Unexpected CI identity')
@@ -87,11 +93,58 @@ def preflight():
         AND CURRENT_USER()='telo_ci@localhost'")->fetchColumn()) exit(1);"""])
 
 
-def healthy(data, now):
+def trouble(data, now):
+    """Only queue pressure and temporary loss of API availability are recoverable."""
     check = data['last_check']
-    return (0 <= now - check['ts'] < 60 and check['api'] is True and check['db'] is True
-            and not data['active'] and not data['log_failures'] and not check['queue']
-            and not data['error_window']['active'])
+    ts = check['ts']
+    if type(ts) is not int or not 0 <= now - ts < 45:
+        return 'stale-guard'
+    if check['db'] is not True:
+        return 'database'
+    if (type(check['api']) is not bool or not isinstance(data['active'], dict)
+            or any(type(check[k]) is not int or check[k] < 0 for k in ('queue', 'busy', 'closing'))):
+        return 'invalid-guard'
+    if (type(data['log_failures']) is not int or data['log_failures'] != 0
+            or data['error_window']['active'] is not False or data['active']):
+        return 'api-incident'
+    if not check['api'] or check['closing']:
+        return 'api'
+    return 'queue' if check['queue'] else None
+
+
+def decide(state, data, now):
+    """Advance once per independent probe. Never remove an operator or incident latch."""
+    issue = trouble(data, now)
+    if issue not in (None, 'queue', 'api'):
+        return issue
+    stamp = data['last_check']['ts']
+    gate = state.setdefault('gate', dict(stamp=0, need=0, good=0, returns=[]))
+    last, required, good, returns = (gate[k] for k in ('stamp', 'need', 'good', 'returns'))
+    if (type(last) is not int or not 0 <= last <= stamp or type(required) is not int
+            or required not in (0, 2, 4) or type(good) is not int or not 0 <= good < max(1, required)
+            or not isinstance(returns, list) or len(returns) > MAX_RETURNS or
+            any(type(t) is not int or not 0 < t <= last for t in returns)):
+        return 'invalid-recovery-state'
+    if stamp == last:
+        if issue != gate.get('signal'):
+            return 'inconsistent-guard'
+        return 'pause' if required else None
+    gate.update(stamp=stamp, signal=issue)
+    gate['returns'] = [t for t in returns if stamp - t < WINDOW]
+    if issue:
+        gate.update(need=4 if required or issue == 'api' else 2, good=0)
+        return 'pause'
+    if not required:
+        return None
+    # Ignore duplicate reads. Restart the healthy streak after a gap.
+    gate['good'] = good + 1 if 10 <= stamp - last <= 25 else 1
+    if gate['good'] < required:
+        return 'pause'
+    gate.update(need=0, good=0)
+    if len(gate['returns']) >= MAX_RETURNS:
+        return 'recovery-limit'
+    gate['returns'].append(stamp)
+    return 'resume'
 
 
 def activity(state, now, running):
@@ -168,14 +221,48 @@ def has_worker():
             try:
                 if (Path('/proc') / pid / 'comm').read_text().startswith('Runner.Worker'):
                     return True
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
                 continue
     return False
 
 
-def measure(now, state):
-    if not healthy(json.loads(GUARD.read_text()), now):
-        return 'api-guard'
+def has_payload():
+    # A worker may be inside the start hook waiting without a slot. Only
+    # the queue keeper holds a slot throughout execution and post steps.
+    for file in (SLICE / UNIT).rglob('cgroup.procs'):
+        for pid in file.read_text().split():
+            try:
+                base = Path('/proc') / pid
+                if (base / 'comm').read_text().startswith('python'):
+                    with (base / 'cmdline').open('rb') as stream:
+                        args = stream.read(512).split(b'\x00')
+                    if args[1:3] == [b'/usr/local/libexec/shared-ci-queue.py', b'keep']:
+                        return True
+            except (FileNotFoundError, ProcessLookupError):
+                continue
+    return False
+
+
+def memory_incident(state, events, group, boot):
+    # A cgroup can disappear along with both counters. A new boot is
+    # expected, but a reset during the same boot needs investigation.
+    counts = [int(events[k]) for k in ('oom', 'oom_kill')]
+    old = state.get('memory')
+    if old is None:
+        previous = [state.get('oom', 0), 0]
+    elif old['boot'] != boot:
+        previous = [0, 0]
+    elif old['group'] != group:
+        return 'memory-cgroup'
+    else:
+        previous = old['counts']
+    if counts != previous or min(counts) < 0:
+        return 'oom'
+    state['memory'] = dict(counts=counts, group=group, boot=boot)
+    return None
+
+
+def safety(state):
     if network_hash() != (PRIVATE / 'network').read_text():
         return 'isolation'
     if not Path('/run/telo-targeted-mysql/mysql.sock').is_socket():
@@ -183,12 +270,18 @@ def measure(now, state):
     if not (SLICE / 'telo-targeted-mysql.service').is_dir():
         return 'test-db-slice'
     events = dict(line.split() for line in (SLICE / 'memory.events').read_text().splitlines())
-    if int(events['oom']) > state.setdefault('oom', int(events['oom'])):
-        return 'oom'
+    issue = memory_incident(state, events, SLICE.stat().st_ino,
+                            Path('/proc/sys/kernel/random/boot_id').read_text().strip())
+    if issue:
+        return issue
     data = dict(line.split(':', 1) for line in Path('/proc/meminfo').read_text().splitlines())
     if int(data['MemAvailable'].split()[0]) < 512 * 1024:
         return 'memory'
-    running = has_worker()
+    return None
+
+
+def windows(now, state):
+    running = has_payload()
     activity(state, now, running)
     end = int(now // 300) * 300
     reason = None
@@ -211,31 +304,121 @@ def measure(now, state):
     return reason
 
 
+def measure(now, state):
+    # Evaluate isolation, OOM, HTTP errors and latency even during a pause.
+    issue = safety(state)
+    pressure = windows(now, state)
+    if issue or pressure:
+        return issue or pressure
+    data = json.loads(GUARD.read_text())
+    # A new sample can arrive during a log scan or isolation check.
+    decision = decide(state, data, time.time())
+    if decision == 'resume':
+        # Revalidate the socket-only DB, identity, grants and network before
+        # granting admission. Do not mix samples if the source changed.
+        run(['/usr/bin/python3', '-ISB', '/usr/local/libexec/telo-targeted-db.py', '--check'])
+        issue = safety(state)
+        if issue:
+            return issue
+        fresh = json.loads(GUARD.read_text())
+        if trouble(fresh, time.time()) or fresh['last_check']['ts'] < data['last_check']['ts']:
+            state['gate']['returns'].pop()
+            state['gate'].update(need=4, good=0)
+            return decide(state, fresh, time.time())
+    return decision
+
+
+def publish(decision, state):
+    # Serialize only the marker transition with admission. No network, DB
+    # probes, process scans or service-manager calls under this shared lock.
+    blocked = PRIVATE / 'blocked'
+    paused = READY.with_name('paused')
+    fd = os.open(ADMISSION, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+            raise RuntimeError('Unsafe admission lock')
+        deadline = time.monotonic() + 11
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError('admission lock')
+                time.sleep(.05)
+        if not blocked.exists() and decision in (None, 'resume', 'pause'):
+            stamp = state['gate']['stamp']
+            if 0 <= time.time() - stamp < 45:
+                if decision == 'pause':
+                    READY.unlink(missing_ok=True)
+                    if not paused.exists():
+                        print('Admission paused:', state['gate']['signal'], flush=True)
+                    marker = paused
+                else:
+                    paused.unlink(missing_ok=True)
+                    marker = READY
+                marker.touch()
+                os.utime(marker, (stamp, stamp))
+                if decision == 'resume':
+                    print('Admission resumed after verified recovery', flush=True)
+                return True
+            decision = 'stale-guard'
+        READY.unlink(missing_ok=True)
+        paused.unlink(missing_ok=True)
+        if not blocked.exists():
+            with blocked.open('x') as out:
+                out.write(decision + '\n')
+            print('Admission disabled:', decision, flush=True)
+        return False
+    finally:
+        os.close(fd)
+
+
+def boot_pending():
+    return (not READY.exists() and float(Path('/proc/uptime').read_text().split()[0]) < 120
+            and (not GUARD.exists() or not Path('/run/telo-targeted-mysql/mysql.sock').is_socket()
+                 or time.time() - GUARD.stat().st_mtime > 45))
+
+
 def monitor():
     blocked, record = PRIVATE / 'blocked', PRIVATE / 'samples.json'
-    if not blocked.exists():
-        try:
-            state = json.loads(record.read_text()) if record.exists() else {}
-            # During boot give MySQL and the existing API monitor time to
-            # produce their first samples. Do not grant early admission.
-            if not READY.exists() and float(Path('/proc/uptime').read_text().split()[0]) < 120:
-                if not GUARD.exists() or not Path('/run/telo-targeted-mysql/mysql.sock').is_socket() or (
-                        time.time() - GUARD.stat().st_mtime > 45):
-                    return
-            reason = measure(time.time(), state)
+    state = {}
+    try:
+        state = json.loads(record.read_text()) if record.exists() else {}
+        if READY.with_name('paused').exists() and not state.get('gate', {}).get('need'):
+            raise ValueError('Missing pause state')
+        if blocked.exists():
+            # A hard stop is never cleared by the timer. Continue aggregate
+            # observations while keeping the original incident evidence.
+            windows(time.time(), state)
+            decision = 'latched'
+        else:
+            if boot_pending():
+                return
+            decision = measure(time.time(), state)
+    except Exception as exc:
+        decision = 'monitor-' + type(exc).__name__
+        state = None
+    try:
+        # Persist an incident before advancing its window cursor. For a
+        # normal transition, persist the gate before reopening admission.
+        hard = decision not in (None, 'pause', 'resume')
+        if hard:
+            publish(decision, state)
+        if state is not None:
             staging = PRIVATE / 'sample.tmp'
             staging.write_text(json.dumps(state))
             staging.replace(record)
-            if not reason:
-                READY.touch()
-                return
-        except Exception as exc:
-            reason = 'monitor-' + type(exc).__name__
-        blocked.write_text(reason + '\n')
-        print('Admission disabled:', reason, flush=True)
-    READY.unlink(missing_ok=True)
-    # Running jobs retain their slot until cleanup. New admissions check the
-    # heartbeat under the queue lock even when the listener is still draining.
+        if not hard and publish(decision, state):
+            return
+    except Exception:
+        READY.unlink(missing_ok=True)
+        READY.with_name('paused').unlink(missing_ok=True)
+        if not blocked.exists():
+            with blocked.open('x') as out:
+                out.write('monitor-publish\n')
+        raise
     if not has_worker() and (SLICE / UNIT).exists():
         run(['systemctl', 'stop', '--no-block', UNIT])
 
@@ -245,6 +428,9 @@ if __name__ == '__main__':
     if command == 'preflight':
         preflight()
     elif socket.gethostname() == 'gmk-prod-1' and os.geteuid() == 0:
-        {'network': network, 'monitor': monitor}[command]()
+        if command == 'block':
+            publish('operator', {})
+        else:
+            {'network': network, 'monitor': monitor}[command]()
     else:
         raise SystemExit('Wrong host or identity')

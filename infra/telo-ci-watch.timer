@@ -1,0 +1,11 @@
+[Unit]
+Description=Sample Telo CI listeners every 30 seconds
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=30s
+AccuracySec=1s
+Unit=telo-ci-watch.service
+
+[Install]
+WantedBy=timers.target

@@ -234,7 +234,12 @@ def worker_context() -> dict:
     raise RuntimeError('No Runner.Worker ancestor')
 
 
-def targeted_ready(path=Path('/run/telo-targeted-health/ready')):
+TARGETED_HEALTH = Path('/run/telo-targeted-health')
+
+
+def targeted_ready(path=None):
+    if path is None:
+        path = TARGETED_HEALTH / 'ready'
     try:
         info = path.lstat()
     except FileNotFoundError:
@@ -248,8 +253,12 @@ def try_admit(context: dict) -> int | None:
     try:
         fcntl.flock(guard, fcntl.LOCK_EX)
         check_latches(allow_active=True, requesting_unit=context['unit'])
-        if context['unit'] == TARGETED and not targeted_ready():
-            raise RuntimeError('Targeted CI paused by host health guard')
+        if context['unit'] == TARGETED:
+            paused = TARGETED_HEALTH / 'paused'
+            if targeted_ready(paused):
+                return None  # Retry outside the lock. Never reserve a slot during a soft pause.
+            if os.path.lexists(paused) or not targeted_ready():
+                raise RuntimeError('Targeted CI paused by host health guard')
         for slot in range(1, read_capacity() + 1):
             fd = open_lock(slot)
             try:

@@ -15,4 +15,5 @@ ProtectHome=yes
 ProtectSystem=strict
 NoNewPrivileges=yes
 PrivateTmp=yes
-TimeoutStartSec=12
+# Three bounded 4s probes plus at most 11s waiting for the queue lock.
+TimeoutStartSec=30

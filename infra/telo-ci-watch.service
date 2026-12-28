@@ -1,0 +1,17 @@
+[Unit]
+Description=Observe Telo CI listeners and targeted admission
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -ISB /usr/local/libexec/telo-ci-watch.py
+StateDirectory=telo-ci-watch
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+TimeoutStartSec=45
