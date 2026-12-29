@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import pwd
+import re
 import socket
 import stat
 import subprocess
@@ -20,6 +21,8 @@ PRIVATE = Path('/var/lib/telo-targeted-health')
 READY = Path('/run/telo-targeted-health/ready')
 ADMISSION = Path('/run/shared-ci-queue/admission.lock')
 MAX_RETURNS = 3
+QUIET_SECONDS = 300
+UUID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}')
 WINDOW = 30 * 60
 GUARD = Path('/var/lib/telo-api-guard/state.json')
 LOGS = {'telo': Path('/var/log/caddy/telovporyadke-api.log'),
@@ -94,7 +97,7 @@ def preflight():
 
 
 def trouble(data, now):
-    """Only queue pressure and temporary loss of API availability are recoverable."""
+    """Recognize only well-formed, solely API-related incidents as timed pauses."""
     check = data['last_check']
     ts = check['ts']
     if type(ts) is not int or not 0 <= now - ts < 45:
@@ -104,42 +107,86 @@ def trouble(data, now):
     if (type(check['api']) is not bool or not isinstance(data['active'], dict)
             or any(type(check[k]) is not int or check[k] < 0 for k in ('queue', 'busy', 'closing'))):
         return 'invalid-guard'
-    if (type(data['log_failures']) is not int or data['log_failures'] != 0
-            or data['error_window']['active'] is not False or data['active']):
+    if type(data['log_failures']) is not int or data['log_failures'] != 0:
         return 'api-incident'
+    active, window = data['active'], data['error_window']
+    if window['active'] is not False or active:
+        # An internal alert may originate from MySQL or missing FPM
+        # telemetry. A healthy last sample cannot identify its cause.
+        if set(active) != {'errors'} or window['active'] is not True:
+            return 'api-incident'
+        row = active['errors']
+        latest = window.get('latest_api_5xx_ts')
+        if (not isinstance(row, dict) or type(row.get('since')) is not int or not 0 < row['since'] <= ts
+                or type(row.get('good')) is not int or row['good'] != 0
+                or type(latest) not in (int, float) or not ts - 300 <= latest <= ts + 15):
+            return 'api-incident'
+        return 'incident'
+    latest = window.get('latest_api_5xx_ts')
+    if latest is not None and (type(latest) not in (int, float) or not ts - 300 <= latest <= ts + 15):
+        return 'invalid-guard'
     if not check['api'] or check['closing']:
         return 'api'
     return 'queue' if check['queue'] else None
 
 
-def decide(state, data, now):
+def decide(state, data, now, pending=False):
     """Advance once per independent probe. Never remove an operator or incident latch."""
     issue = trouble(data, now)
-    if issue not in (None, 'queue', 'api'):
+    if issue not in (None, 'queue', 'api', 'incident'):
         return issue
     stamp = data['last_check']['ts']
     gate = state.setdefault('gate', dict(stamp=0, need=0, good=0, returns=[]))
     last, required, good, returns = (gate[k] for k in ('stamp', 'need', 'good', 'returns'))
     if (type(last) is not int or not 0 <= last <= stamp or type(required) is not int
-            or required not in (0, 2, 4) or type(good) is not int or not 0 <= good < max(1, required)
+            or required not in (0, 2, 4, QUIET_SECONDS) or type(good) is not int or not 0 <= good < max(1, required)
             or not isinstance(returns, list) or len(returns) > MAX_RETURNS or
             any(type(t) is not int or not 0 < t <= last for t in returns)):
+        return 'invalid-recovery-state'
+    # Keep timed pauses distinct on disk. A lost timer must not silently
+    # downgrade to a four-probe pause after a restart or rollback.
+    timed = required == QUIET_SECONDS
+    if timed != ('quiet_since' in gate):
+        return 'invalid-recovery-state'
+    if timed and (good or type(gate['quiet_since']) is not int
+                  or not 0 <= gate['quiet_since'] <= last):
+        return 'invalid-recovery-state'
+    if gate.get('signal') == 'incident' and not timed:
         return 'invalid-recovery-state'
     if stamp == last:
         if issue != gate.get('signal'):
             return 'inconsistent-guard'
-        return 'pause' if required else None
+        if not pending:
+            return 'pause' if required else None
     gate.update(stamp=stamp, signal=issue)
     gate['returns'] = [t for t in returns if stamp - t < WINDOW]
-    if issue:
-        gate.update(need=4 if required or issue == 'api' else 2, good=0)
+    if issue or pending:
+        if timed or issue == 'incident':
+            gate.update(quiet_since=0, need=QUIET_SECONDS, good=0)
+        else:
+            gate.update(need=4 if required or pending or issue != 'queue' else 2, good=0)
         return 'pause'
     if not required:
         return None
-    # Ignore duplicate reads. Restart the healthy streak after a gap.
-    gate['good'] = good + 1 if 10 <= stamp - last <= 25 else 1
-    if gate['good'] < required:
-        return 'pause'
+    adjacent = 10 <= stamp - last <= 25
+    if timed:
+        # Count a continuous interval of real guard probes, not wall time
+        # since the alert. Neither a gap nor a new error is quiet time.
+        if 'latest_api_5xx_ts' not in data['error_window']:
+            return 'invalid-guard'
+        recent = data['error_window']['latest_api_5xx_ts']
+        if recent is not None and recent >= (gate['quiet_since'] or last):
+            gate['quiet_since'] = 0
+            return 'pause'
+        if not adjacent or not gate['quiet_since']:
+            gate['quiet_since'] = stamp
+        if stamp - gate['quiet_since'] < QUIET_SECONDS:
+            return 'pause'
+        del gate['quiet_since']
+    else:
+        gate['good'] = good + 1 if adjacent else 1
+        if gate['good'] < required:
+            return 'pause'
     gate.update(need=0, good=0)
     if len(gate['returns']) >= MAX_RETURNS:
         return 'recovery-limit'
@@ -163,8 +210,32 @@ def percentile(times):
     return sorted(times)[math.ceil(len(times) * .95)-1] if times else None
 
 
-def sample(name, path, start, end, intervals=()):
-    times, active, errors, count = [], [], 0, 0
+def classify_error(row, images, events):
+    # Caddy intentionally has no request paths. Only the API guard can
+    # confirm this exact PHP request. Never subtract an aggregate counter.
+    key = row.get('request_id')
+    if not isinstance(key, str) or not UUID.fullmatch(key.lower()):
+        return None
+    digest = hashlib.sha256(key.lower().encode('ascii')).hexdigest()
+    proof, event = images.pop(digest, None), events.pop(digest, None)
+
+    def matches(item):
+        return (isinstance(item, dict) and type(item.get('status')) is int
+                and item['status'] == row['status'] and 500 <= row['status'] <= 599
+                and type(item.get('ts')) in (int, float) and abs(item['ts'] - row['ts']) <= 5)
+
+    if row.get('method') == 'GET' and matches(proof):
+        return 'image'
+    if (matches(event) and not event.get('conflict') and event.get('catalog_image') is False
+            and event.get('source') == 'php' and event.get('method') == row.get('method')):
+        return 'api'
+    return None
+
+
+def sample(name, path, start, end, intervals=(), evidence=None, events=None):
+    times, active, errors, count, images, unknown = [], [], 0, 0, 0, 0
+    proofs = dict(evidence) if name == 'telo' and isinstance(evidence, dict) else {}
+    records = dict(events) if name == 'telo' and isinstance(events, dict) else {}
     with path.open('rb') as stream:
         size = os.fstat(stream.fileno()).st_size
         if size > 4 * 1024**2:
@@ -186,22 +257,37 @@ def sample(name, path, start, end, intervals=()):
                 continue
             count += 1
             if row['status'] >= 500:
-                errors += 1
+                kind = classify_error(row, proofs, records) if proofs or records else None
+                if kind == 'image':
+                    images += 1
+                else:
+                    errors += 1
+                    unknown += int(kind is None)
             if 200 <= row['status'] < 300:
                 duration = round(1000 * row['duration'])
                 times.append(duration)
                 if any(a <= ts < b for a, b in intervals):
                     active.append(duration)
-    return {'n': len(times), 'total': count, 'errors': errors, 'p95': percentile(times),
-            'active_n': len(active), 'active_p95': percentile(active)}
+    result = {'n': len(times), 'total': count, 'errors': errors, 'p95': percentile(times),
+              'active_n': len(active), 'active_p95': percentile(active)}
+    if name == 'telo':
+        result.update(image_errors=images, unconfirmed=unknown)
+    return result
 
 
 def regression(rows):
-    # Compare two distinct, consecutive busy windows to similar-volume idle
-    # windows. Never treat missing data as a latency of zero.
+    # Latency and sibling incidents always outrank a recoverable API burst.
+    if latency_regression(rows):
+        return 'p95'
     last = rows[-1]
     if last['errors'] >= 3 and last['errors'] >= .01 * last['total']:
         return '5xx'
+    return None
+
+
+def latency_regression(rows):
+    # Compare two distinct, consecutive busy windows to similar-volume idle
+    # windows. Never treat missing data as a latency of zero.
     if len(rows) < 3 or rows[-1]['end'] - rows[-2]['end'] != 300:
         return None
     for recent in rows[-2:]:
@@ -280,7 +366,7 @@ def safety(state):
     return None
 
 
-def windows(now, state):
+def windows(now, state, evidence=None, through=None, events=None, incident_since=None):
     running = has_payload()
     activity(state, now, running)
     end = int(now // 300) * 300
@@ -288,47 +374,85 @@ def windows(now, state):
     if state.get('end') != end:
         intervals = [(a, b) for a, b in state['intervals'] if a < end and b > end - 300]
         busy = bool(intervals) or state.get('busy', False)
+        retry = False
         for name, path in LOGS.items():
-            row = sample(name, path, end - 300, end, intervals)
             history = state.setdefault(name, [])
             # Older versions could latch before committing the window cursor.
             if history and history[-1]['end'] == end:
                 continue
-            history.append(dict(row, end=end, busy=busy))
+            row = dict(sample(name, path, end - 300, end, intervals, evidence, events), end=end, busy=busy)
+            issue = regression(history + [row])
+            # The timers are independent. If the API guard has not yet read
+            # the end of the window, hold a suspected burst closed and
+            # resample once covered. Never postpone p95 or a sibling stop.
+            if (name == 'telo' and row['errors'] and issue != 'p95'
+                    and type(through) is int and through < end and now - end < 30):
+                retry = True
+                if issue:
+                    reason = reason or 'pending'
+                continue
+            history.append(row)
             del history[:-288]
-            issue = regression(history)
-            if issue and not reason:
+            if issue and (not reason or reason in ('confirmed', 'pending')):
                 reason = name + '-' + issue
-        state.update(end=end, busy=False)
+                if (reason == 'telo-5xx' and not row['unconfirmed'] and type(incident_since) is int
+                        and end - 300 <= incident_since <= now):
+                    reason = 'confirmed'
+        if not retry:
+            state.update(end=end, busy=False)
     state['busy'] = state.get('busy', False) or running
     return reason
+
+
+def recheck(state, previous):
+    # Return to the original pause if a new fault arrived while probing
+    # MySQL or waiting for the admission lock. Do not spend a return on it.
+    fresh = json.loads(GUARD.read_text())
+    now = time.time()
+    stamp = state['gate']['stamp']
+    latest = fresh['error_window'].get('latest_api_5xx_ts')
+    if fresh['last_check']['ts'] < stamp:
+        return 'invalid-guard'
+    if (trouble(fresh, now) or fresh['last_check']['ts'] - stamp > 25
+            or ('quiet_since' in previous and ('latest_api_5xx_ts' not in fresh['error_window']
+                                             or (latest is not None and latest >= previous['quiet_since'])))):
+        state['gate'] = previous.copy()
+        return decide(state, fresh, now)
+    return 'resume'
 
 
 def measure(now, state):
     # Evaluate isolation, OOM, HTTP errors and latency even during a pause.
     issue = safety(state)
-    pressure = windows(now, state)
-    if issue or pressure:
-        return issue or pressure
     data = json.loads(GUARD.read_text())
-    # A new sample can arrive during a log scan or isolation check.
-    decision = decide(state, data, time.time())
+    window = data['error_window']
+    active = data['active']
+    alert = active.get('errors') if isinstance(active, dict) else None
+    pressure = windows(now, state, window.get('catalog_image_evidence'), data['last_check']['ts'],
+                       window.get('events'), alert.get('since') if isinstance(alert, dict) else None)
+    if issue:
+        return issue
+    previous = state.get('gate', {}).copy()
+    check_time = time.time()
+    if pressure == 'confirmed':
+        if trouble(data, check_time) != 'incident':
+            return 'telo-5xx'
+    elif pressure and pressure != 'pending':
+        return pressure
+    decision = decide(state, data, check_time, pending=pressure == 'pending')
     if decision == 'resume':
-        # Revalidate the socket-only DB, identity, grants and network before
-        # granting admission. Do not mix samples if the source changed.
         run(['/usr/bin/python3', '-ISB', '/usr/local/libexec/telo-targeted-db.py', '--check'])
-        issue = safety(state)
-        if issue:
-            return issue
-        fresh = json.loads(GUARD.read_text())
-        if trouble(fresh, time.time()) or fresh['last_check']['ts'] < data['last_check']['ts']:
-            state['gate']['returns'].pop()
-            state['gate'].update(need=4, good=0)
-            return decide(state, fresh, time.time())
+        return safety(state) or recheck(state, previous)
     return decision
 
 
-def publish(decision, state):
+def save_state(state):
+    staging = PRIVATE / 'sample.tmp'
+    staging.write_text(json.dumps(state))
+    staging.replace(PRIVATE / 'samples.json')
+
+
+def publish(decision, state, previous=None):
     # Serialize only the marker transition with admission. No network, DB
     # probes, process scans or service-manager calls under this shared lock.
     blocked = PRIVATE / 'blocked'
@@ -347,13 +471,17 @@ def publish(decision, state):
                 if time.monotonic() >= deadline:
                     raise TimeoutError('admission lock')
                 time.sleep(.05)
+        if decision == 'resume' and not blocked.exists():
+            decision = recheck(state, previous)
+            if decision in ('pause', 'resume'):
+                save_state(state)
         if not blocked.exists() and decision in (None, 'resume', 'pause'):
             stamp = state['gate']['stamp']
             if 0 <= time.time() - stamp < 45:
                 if decision == 'pause':
                     READY.unlink(missing_ok=True)
                     if not paused.exists():
-                        print('Admission paused:', state['gate']['signal'], flush=True)
+                        print('Admission paused:', state['gate']['signal'] or 'verifying-5xx', flush=True)
                     marker = paused
                 else:
                     paused.unlink(missing_ok=True)
@@ -384,14 +512,20 @@ def boot_pending():
 def monitor():
     blocked, record = PRIVATE / 'blocked', PRIVATE / 'samples.json'
     state = {}
+    previous = None
     try:
         state = json.loads(record.read_text()) if record.exists() else {}
+        previous = state.get('gate', {}).copy()
         if READY.with_name('paused').exists() and not state.get('gate', {}).get('need'):
             raise ValueError('Missing pause state')
         if blocked.exists():
             # A hard stop is never cleared by the timer. Continue aggregate
             # observations while keeping the original incident evidence.
-            windows(time.time(), state)
+            try:
+                evidence = json.loads(GUARD.read_text())['error_window'].get('catalog_image_evidence')
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                evidence = None
+            windows(time.time(), state, evidence)
             decision = 'latched'
         else:
             if boot_pending():
@@ -406,11 +540,9 @@ def monitor():
         hard = decision not in (None, 'pause', 'resume')
         if hard:
             publish(decision, state)
-        if state is not None:
-            staging = PRIVATE / 'sample.tmp'
-            staging.write_text(json.dumps(state))
-            staging.replace(record)
-        if not hard and publish(decision, state):
+        if state is not None and decision != 'resume':
+            save_state(state)
+        if not hard and publish(decision, state, previous):
             return
     except Exception:
         READY.unlink(missing_ok=True)

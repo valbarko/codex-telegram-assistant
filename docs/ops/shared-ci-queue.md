@@ -258,14 +258,33 @@ outside the lock, without occupying a slot. Running jobs can finish.
 
 * A single nonempty PHP queue requires two distinct healthy probes. Repeated
   pressure, a temporary API failure or a closing worker requires four. A
-  confirmed API incident always latches. Samples must be 10–25 seconds apart.
-  Duplicates do not advance the count. The timer checks isolation, memory
-  and API windows even during a pause, then rechecks the private database,
-  isolation and fresh API data before reopening. The fourth attempted
-  automatic return in 30 minutes requires manual investigation.
-* Invalid or stale observations, incidents, database failures, lost network
-  isolation, low memory, OOM or a counter reset within a boot, latency
-  regression and 5xx bursts disable admission and persist `blocked`.
+  confirmed HTTP error incident (only `active.errors`, matching the API error
+  window) pauses admission throughout the incident and for at least 300
+  continuous healthy seconds **after** it clears. A fresh ordinary 5xx,
+  queue or API pressure resets that interval. Samples must be 10–25 seconds
+  apart. Duplicates do not advance the count, gaps restart the interval.
+  The timer checks isolation, memory and API windows throughout, verifies
+  the private database and isolation again and rereads the API state both
+  after the DB probe and under admission lock. A fourth attempted automatic
+  return in 30 minutes requires manual investigation.
+* Deploy the API guard with `catalog_image_evidence` and `latest_api_5xx_ts`
+  first. Only the exact PHP-confirmed GET catalog image route qualifies.
+  Match each 5xx once by hashed request UUID, method, status and time
+  (within five seconds). Keep the request in total volume and count
+  `image_errors` separately. No URLs, keys or request data enter CI samples.
+  If a completed window outruns the guard, recheck it for up to 30 seconds,
+  pausing admission for a potential burst. Never delay a latency or sibling
+  stop. Missing or conflicting evidence keeps the error in the normal count.
+* A five-minute window with at least three remaining 5xx and at least 1%
+  errors remains a hard stop, except when all match PHP API records and
+  the guard confirmed the HTTP incident in that window or on its closing
+  tick. On December 29 the two 4/154 and 4/283 bursts were catalog images.
+  Keep both cases and simultaneous ordinary errors in the regression suite.
+* Invalid or stale observations, internal or mixed incidents, database
+  failures, lost network isolation, low memory, OOM or a counter reset
+  within a boot, latency regression and sibling bursts disable admission
+  and persist `blocked`. An internal alert can include unavailable DB or
+  pool telemetry even when its latest sample looks healthy.
   To drain manually use `python3 -ISB /usr/local/libexec/telo-targeted-health.py block`.
   This revokes admission under the same lock. Never create or remove a
   marker by hand while the listener is enabled. No timer starts a manually
@@ -303,7 +322,8 @@ installed files. Install the service definitions and reload systemd. When the
 queue is idle, hold admission and both slot locks, replace the queue program
 first and the health program second using same-directory atomic renames.
 Preserve the lock inodes and both slots. Run the health service and check all
-listeners before enabling the watch. For a code rollback disable the watch,
+listeners before enabling the watch. Before downgrading, wait for any active timed pause to finish or latch the
+listener manually. For a code rollback disable the watch,
 drain the targeted listener, check receipts and restore the old health program
 and service before the queue program under the same locks. Remove the watch
 units only after stopping its timer and letting an active observation finish.
