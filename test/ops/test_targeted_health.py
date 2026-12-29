@@ -1,4 +1,5 @@
 """Admission fails closed and leaves the original queue untouched."""
+import hashlib
 import importlib.util
 import json
 import os
@@ -18,7 +19,28 @@ spec.loader.exec_module(health)
 def probe(stamp, **changes):
     check = dict(ts=stamp, api=True, db=True, queue=0, busy=0, closing=0)
     check.update(changes)
-    return dict(last_check=check, active={}, log_failures=0, error_window=dict(active=False))
+    return dict(last_check=check, active={}, log_failures=0,
+                error_window=dict(active=False, latest_api_5xx_ts=None, catalog_image_evidence={}))
+
+
+def incident(stamp, reason='errors'):
+    data = probe(stamp, api=reason != 'internal')
+    data['active'][reason] = dict(since=stamp, good=0)
+    data['error_window']['active'] = reason == 'errors'
+    if reason == 'errors':
+        data['error_window']['latest_api_5xx_ts'] = stamp - .5
+    return data
+
+
+def images(count, offset=0):
+    rows, proofs = [], {}
+    for i in range(count):
+        key = f'12345678-1234-4123-a123-{offset+i:012x}'
+        row = dict(ts=599.5, status=503, method='GET', request_id=key, request={'uri': '/api/example'})
+        rows.append(row)
+        proofs[hashlib.sha256(key.encode()).hexdigest()] = dict(ts=599.49, status=503)
+    return rows, proofs
+
 
 
 class HealthTests(unittest.TestCase):
@@ -186,6 +208,197 @@ class HealthTests(unittest.TestCase):
                         health.measure(130,state)
                 else:
                     self.assertEqual(health.measure(130,state),'isolation' if cause=='isolation' else 'pause')
+
+    def test_image_proof_requires_matching_telo_id_method_time_and_status(self):
+        rows, proof = images(1)
+        path = self.root/'caddy'
+        for change in ({}, dict(method='HEAD'), dict(status=502), dict(ts=590),
+                       dict(request_id=''), dict(request_id=images(1, 1)[0][0]['request_id'])):
+            path.write_text(json.dumps(dict(rows[0], **change)) + '\n')
+            row = health.sample('telo', path, 300, 600, evidence=proof)
+            self.assertEqual((row['total'], row['errors'], row['image_errors']),
+                             (1, int(bool(change)), int(not change)))
+            self.assertEqual(health.sample('telo', path, 300, 600)['errors'], 1)
+            self.assertEqual(health.sample('tvk', path, 300, 600, evidence=proof)['errors'], 1)
+        path.write_text((json.dumps(rows[0]) + '\n') * 2)
+        self.assertEqual(health.sample('telo', path, 300, 600, evidence=proof)['errors'], 1)
+        self.assertEqual(len(proof), 1)
+        for bad in (None, {}, [], {'ts': None, 'status': 503}, {'ts': 599.4, 'status': '503'}):
+            other = dict.fromkeys(proof, bad)
+            self.assertEqual(health.sample('telo', path, 300, 600, evidence=other)['errors'], 2)
+
+    def test_catalog_only_and_mixed_windows_keep_denominator_and_threshold(self):
+        rows, proof = images(4)
+        path = self.root/'caddy'
+        for total, other in [(154, 0), (283, 0), (283, 3), (301, 3), (154, 4)]:
+            failures = rows + images(other, 50)[0]
+            successes = [dict(ts=410, status=200, duration=.011)] * (total-len(failures))
+            path.write_text(''.join(json.dumps(r)+'\n' for r in successes + failures))
+            raw = health.sample('telo', path, 300, 600)
+            result = health.sample('telo', path, 300, 600, evidence=proof)
+            self.assertEqual((result['total'], result['errors'], result['image_errors']), (total, other, 4))
+            self.assertEqual((raw['n'], raw['p95']), (result['n'], result['p95']))
+            self.assertEqual(health.regression([raw]), '5xx')
+            self.assertEqual(health.regression([result]), '5xx' if other >= .01 * total else None)
+
+    def test_december_29_photo_bursts_never_latch_either_window(self):
+        # MSK seconds relative to 17:55 and 20:20. Preserve all 11 failures,
+        # their actual window boundaries and the original request counts.
+        for offsets, counts in [([262.439, 307.957, 308.452, 310.408, 384.413], {1: 255, 2: 154}),
+                                ([264.877, 268.309, 666.799, 676.941, 694.002, 727.317], {1: 77, 3: 283})]:
+            rows, proofs = images(len(offsets))
+            for row, proof, t in zip(rows, proofs.values(), offsets):
+                row['ts'], proof['ts'] = 3000 + t + .007, 3000 + t
+            path = self.root/'caddy'
+            for number, total in counts.items():
+                end = 3000 + 300 * number
+                n = sum(end-300 <= r['ts'] < end for r in rows)
+                valid = [dict(ts=end-10, status=200, duration=.012)] * (total-n)
+                path.write_text(''.join(json.dumps(r)+'\n' for r in rows + valid))
+                raw = health.sample('telo', path, end-300, end)
+                actual = health.sample('telo', path, end-300, end, evidence=proofs)
+                self.assertEqual((raw['total'], raw['errors']), (total, n))
+                self.assertEqual(health.regression([raw]), '5xx' if n == 4 else None)
+                self.assertEqual((actual['errors'], actual['image_errors']), (0, n))
+                self.assertIsNone(health.regression([actual]))
+
+    def test_guard_lag_at_window_boundary_holds_burst_without_skipping_siblings(self):
+        rows, proof = images(4)
+        path, sibling = self.root/'caddy', self.root/'tvk'
+        path.write_text(''.join(json.dumps(r)+'\n' for r in rows))
+        sibling.write_text('')
+        with patch.object(health, 'LOGS', {'telo': path, 'tvk': sibling}), \
+                patch.object(health, 'has_payload', return_value=False), \
+                patch.object(health, 'safety', return_value=None), \
+                patch.object(health.time, 'time', return_value=602):
+            data, state = probe(590), {}
+            health.decide(state, data, 590)
+            health.GUARD.write_text(json.dumps(data))
+            self.assertEqual(health.measure(602, state), 'pause')
+            self.assertEqual((len(state['telo']), len(state['tvk'])), (0, 1))
+            self.assertIsNone(health.windows(616, state, proof, 605))
+            self.assertEqual((len(state['telo']), len(state['tvk']), state['end']), (1, 1, 600))
+            self.assertEqual(state['telo'][0]['image_errors'], 4)
+            self.assertEqual(health.windows(630, {}, {}, 590), 'telo-5xx')
+            sibling.write_text(path.read_text())
+            self.assertEqual(health.windows(601, {}, {}, 590), 'tvk-5xx')
+            self.assertEqual(health.windows(601, {}, proof, 600), 'tvk-5xx')
+
+    def test_only_confirmed_isolated_incidents_get_a_timed_pause(self):
+        for good in (0, 1):
+            data = incident(100, 'internal')
+            data['active']['internal']['good'] = good
+            data['last_check']['api'] = bool(good)
+            self.assertEqual(health.decide({}, data, 100), 'api-incident')
+        state = {}
+        self.assertEqual(health.decide(state, incident(100), 100), 'pause')
+        for t in range(115, 401, 15):
+            state = json.loads(json.dumps(state))
+            self.assertEqual(health.decide(state, probe(t), t), 'pause')
+            self.assertEqual(health.decide(state, probe(t), t+1), 'pause')
+        self.assertEqual(state['gate']['quiet_since'], 115)
+        self.assertEqual(health.decide(state, probe(415), 415), 'resume')
+        self.assertEqual(state['gate']['returns'], [415])
+        self.assertNotIn('quiet_since', state['gate'])
+        for bad in [dict(active={'errors': {}}), dict(log_failures=1),
+                    dict(active={'internal': {'since': 100, 'good': 0}}),
+                    dict(active={'errors': {'since': 101, 'good': 0}}),
+                    dict(active={'errors': {'since': 100, 'good': 1}}),
+                    dict(active={'errors': {'since': 100, 'good': 0}, 'logs': {}}),
+                    dict(last_check=probe(100, db=False)['last_check'])]:
+            data = dict(incident(100), **bad)
+            self.assertNotIn(health.decide({}, data, 100), (None, 'pause', 'resume'))
+
+    def test_no_return_after_299_seconds_or_after_gap_late_error_or_pressure(self):
+        for change in ('299s', 'gap', 'late-error', 'queue', 'incident'):
+            state = {}
+            health.decide(state, incident(100), 100)
+            for t in range(115, 401, 15):
+                self.assertEqual(health.decide(state, probe(t), t), 'pause')
+            stamp = {'gap': 430, '299s': 414}.get(change, 415)
+            data = incident(stamp) if change == 'incident' else probe(stamp, queue=int(change == 'queue'))
+            if change == 'late-error':
+                data['error_window']['latest_api_5xx_ts'] = 372.4
+            self.assertEqual(health.decide(state, data, stamp), 'pause')
+            self.assertEqual(state['gate']['returns'], [])
+            if change != '299s':
+                self.assertIn(state['gate']['quiet_since'], (0, stamp))
+
+    def test_lost_recovery_timer_or_missing_evidence_cannot_downgrade(self):
+        for change in ('timer', 'need', 'missing', 'invalid'):
+            state = {}
+            health.decide(state, incident(100), 100)
+            health.decide(state, probe(115), 115)
+            data = probe(130)
+            if change == 'timer':
+                del state['gate']['quiet_since']
+            elif change == 'need':
+                state['gate']['need'] = 4
+            elif change == 'missing':
+                del data['error_window']['latest_api_5xx_ts']
+            else:
+                data['error_window']['latest_api_5xx_ts'] = float('nan')
+            self.assertIn(health.decide(state, data, 130), ('invalid-recovery-state', 'invalid-guard'))
+
+    def test_real_burst_and_p95_precedence(self):
+        base = dict(n=100, total=100, busy=False, p95=100, errors=0, end=300)
+        a = dict(base, busy=True, end=600, p95=120, active_p95=120, active_n=100)
+        self.assertEqual(health.regression([base, a, dict(a, end=900, errors=5)]), 'p95')
+        with patch.object(health, 'safety', return_value=None), patch.object(health, 'windows'), \
+                patch.object(health.time, 'time', return_value=101):
+            for reason in ('gmk-5xx', 'tvk-5xx', 'telo-p95', 'telo-5xx'):
+                health.windows.return_value = reason
+                for data in (probe(100), incident(100), incident(100, 'internal')):
+                    health.GUARD.write_text(json.dumps(data))
+                    self.assertEqual(health.measure(100, {}), reason)
+
+    def test_only_same_window_fully_correlated_burst_can_recover(self):
+        rows, proof = images(4)
+        path = self.root/'caddy'
+        path.write_text(''.join(json.dumps(r)+'\n' for r in rows))
+        events = {key: dict(item, method='GET', source='php', catalog_image=False)
+                  for key, item in proof.items()}
+        with patch.object(health, 'LOGS', {'telo': path}), \
+                patch.object(health, 'has_payload', return_value=False), \
+                patch.object(health, 'safety', return_value=None), \
+                patch.object(health.time, 'time', return_value=612):
+            for change in ('valid', 'missing', 'conflict', 'old', 'caddy', 'logs'):
+                data = incident(610)
+                data['active']['errors']['since'] = 295 if change == 'old' else 610
+                records = data['error_window']['events'] = {k: v.copy() for k, v in events.items()}
+                first = next(iter(records))
+                if change == 'missing':
+                    del records[first]
+                if change == 'conflict':
+                    records[first]['conflict'] = True
+                if change == 'caddy':
+                    records[first]['source'] = 'caddy'
+                if change == 'logs':
+                    data['log_failures'] = 1
+                health.GUARD.write_text(json.dumps(data))
+                self.assertEqual(health.measure(612, {}), 'pause' if change == 'valid' else 'telo-5xx')
+
+    def test_new_fault_under_admission_lock_cancels_return_without_spending_quota(self):
+        for problem in ('fresh-api-error', 'new-incident', 'db'):
+            state = {}
+            health.decide(state, incident(100), 100)
+            for t in range(115, 401, 15):
+                health.decide(state, probe(t), t)
+            previous = state['gate'].copy()
+            self.assertEqual(health.decide(state, probe(415), 415), 'resume')
+            data = incident(430) if problem == 'new-incident' else probe(430, db=problem != 'db')
+            if problem == 'fresh-api-error':
+                data['error_window']['latest_api_5xx_ts'] = 410.1
+            health.GUARD.write_text(json.dumps(data))
+            with patch.object(health.time, 'time', return_value=431):
+                self.assertEqual(health.publish('resume', state, previous), problem != 'db')
+            self.assertFalse(health.READY.exists())
+            self.assertEqual(state['gate']['returns'], [])
+            if problem == 'db':
+                self.assertEqual((self.root/'blocked').read_text().strip(), 'database')
+            else:
+                self.assertEqual(state['gate']['quiet_since'], 0)
+                self.assertTrue((self.root/'paused').is_file())
 
     def test_comparable_nonoverlapping_windows(self):
         base = dict(n=100, total=100, busy=False, p95=100, errors=0, end=300)
