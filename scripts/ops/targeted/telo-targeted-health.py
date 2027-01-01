@@ -29,6 +29,7 @@ LOGS = {'telo': Path('/var/log/caddy/telovporyadke-api.log'),
         'gmk': Path('/var/log/caddy/gmk-access.log'),
         'tvk': Path('/srv/inyourbody/logs/caddy-access.json')}
 NFT = ['nft', '-n', 'list', 'table', 'inet', 'telo_targeted']
+DB_CHECK = ['/usr/bin/python3', '-ISB', '/usr/local/libexec/telo-targeted-db.py', '--check']
 
 
 def run(args, data=None):
@@ -349,8 +350,6 @@ def memory_incident(state, events, group, boot):
 
 
 def safety(state):
-    if network_hash() != (PRIVATE / 'network').read_text():
-        return 'isolation'
     if not Path('/run/telo-targeted-mysql/mysql.sock').is_socket():
         return 'test-db'
     if not (SLICE / 'telo-targeted-mysql.service').is_dir():
@@ -363,7 +362,21 @@ def safety(state):
     data = dict(line.split(':', 1) for line in Path('/proc/meminfo').read_text().splitlines())
     if int(data['MemAvailable'].split()[0]) < 512 * 1024:
         return 'memory'
+    # A slow nft read must not hide a memory incident or a missing test DB.
+    expected = (PRIVATE / 'network').read_text()
+    if network_hash() != expected:
+        return 'isolation'
     return None
+
+
+def check_safety(state):
+    try:
+        return safety(state)
+    except subprocess.TimeoutExpired as exc:
+        if exc.cmd != NFT:
+            raise
+        print('Admission probe timed out: network policy', flush=True)
+        return 'network-timeout'
 
 
 def windows(now, state, evidence=None, through=None, events=None, incident_since=None):
@@ -423,14 +436,14 @@ def recheck(state, previous):
 
 def measure(now, state):
     # Evaluate isolation, OOM, HTTP errors and latency even during a pause.
-    issue = safety(state)
+    issue = check_safety(state)
     data = json.loads(GUARD.read_text())
     window = data['error_window']
     active = data['active']
     alert = active.get('errors') if isinstance(active, dict) else None
     pressure = windows(now, state, window.get('catalog_image_evidence'), data['last_check']['ts'],
                        window.get('events'), alert.get('since') if isinstance(alert, dict) else None)
-    if issue:
+    if issue and issue != 'network-timeout':
         return issue
     previous = state.get('gate', {}).copy()
     check_time = time.time()
@@ -439,11 +452,27 @@ def measure(now, state):
             return 'telo-5xx'
     elif pressure and pressure != 'pending':
         return pressure
-    decision = decide(state, data, check_time, pending=pressure == 'pending')
-    if decision == 'resume':
-        run(['/usr/bin/python3', '-ISB', '/usr/local/libexec/telo-targeted-db.py', '--check'])
-        return safety(state) or recheck(state, previous)
-    return decision
+    decision = decide(state, data, check_time, pending=pressure == 'pending' or issue == 'network-timeout')
+    if decision != 'resume':
+        return decision
+    try:
+        run(DB_CHECK)
+    except subprocess.TimeoutExpired as exc:
+        if exc.cmd != DB_CHECK:
+            raise
+        print('Admission probe timed out: private database', flush=True)
+    else:
+        issue = check_safety(state)
+        if issue != 'network-timeout':
+            return issue or recheck(state, previous)
+
+    # No return was published. Keep the listener connected but close admission
+    # until four new probes (or the full incident quiet interval) pass again.
+    fresh = json.loads(GUARD.read_text())
+    if fresh['last_check']['ts'] < state['gate']['stamp']:
+        return 'invalid-guard'
+    state['gate'] = previous
+    return decide(state, fresh, time.time(), pending=True)
 
 
 def save_state(state):
@@ -481,7 +510,7 @@ def publish(decision, state, previous=None):
                 if decision == 'pause':
                     READY.unlink(missing_ok=True)
                     if not paused.exists():
-                        print('Admission paused:', state['gate']['signal'] or 'verifying-5xx', flush=True)
+                        print('Admission paused:', state['gate']['signal'] or 'verifying-health', flush=True)
                     marker = paused
                 else:
                     paused.unlink(missing_ok=True)

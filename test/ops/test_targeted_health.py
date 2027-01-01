@@ -3,6 +3,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import subprocess
 import types
 from pathlib import Path
 import tempfile
@@ -172,6 +173,123 @@ class HealthTests(unittest.TestCase):
             self.assertTrue(health.READY.is_file())
             command.assert_called_once_with(['/usr/bin/python3','-ISB',
                                              '/usr/local/libexec/telo-targeted-db.py','--check'])
+
+    def test_check_timeouts_require_four_fresh_probes_without_stopping_listener(self):
+        db = ['/usr/bin/python3', '-ISB', '/usr/local/libexec/telo-targeted-db.py', '--check']
+        (self.root / health.UNIT).mkdir()
+        for failure in ('db', 'network'):
+            with self.subTest(failure=failure):
+                for path in (self.root / 'samples.json', self.root / 'paused',
+                             self.root / 'blocked', health.READY):
+                    path.unlink(missing_ok=True)
+                fail = False
+                calls = []
+
+                def command(args):
+                    nonlocal fail
+                    calls.append(args)
+                    if fail and failure == 'db' and args == db:
+                        fail = False
+                        raise subprocess.TimeoutExpired(args, 4)
+
+                def safety(state):
+                    nonlocal fail
+                    if fail and failure == 'network':
+                        fail = False
+                        raise subprocess.TimeoutExpired(health.NFT, 4)
+
+                with patch.object(health, 'safety', side_effect=safety), \
+                        patch.object(health, 'windows', return_value=None), \
+                        patch.object(health, 'run', side_effect=command), \
+                        patch.object(health, 'has_worker', return_value=False):
+                    self.tick(100)
+                    self.tick(115, queue=1)
+                    self.tick(130)
+                    fail = True
+                    self.tick(145)
+                    self.assertFalse(fail)
+                    self.assertTrue((self.root / 'paused').is_file())
+                    self.assertFalse(health.READY.exists())
+                    self.assertFalse((self.root / 'blocked').exists())
+                    state = json.loads((self.root / 'samples.json').read_text())
+                    self.assertEqual(state['gate']['returns'], [])
+                    for t in (160, 160, 175, 175, 190):
+                        self.tick(t)
+                        self.assertTrue((self.root / 'paused').is_file())
+                        self.assertFalse(health.READY.exists())
+                    self.tick(205)
+                    self.assertTrue(health.READY.is_file())
+                    self.assertFalse((self.root / 'paused').exists())
+                    state = json.loads((self.root / 'samples.json').read_text())
+                    self.assertEqual(state['gate']['returns'], [205])
+                    self.assertIn(db, calls)
+                    self.assertNotIn(['systemctl', 'stop', '--no-block', health.UNIT], calls)
+
+    def test_timeout_does_not_clear_operator_or_hard_failure(self):
+        for reason in ('operator', 'isolation'):
+            with self.subTest(reason=reason), \
+                    patch.object(health, 'safety', return_value='isolation'), \
+                    patch.object(health, 'windows', return_value=None), \
+                    patch.object(health, 'run') as command, \
+                    patch.object(health, 'has_worker', return_value=False):
+                blocked = self.root / 'blocked'
+                blocked.write_text(reason + '\n')
+                self.tick(100)
+                health.safety.side_effect = subprocess.TimeoutExpired(health.NFT, 4)
+                self.tick(115)
+                self.assertEqual(blocked.read_text().strip(), reason)
+                self.assertFalse(health.READY.exists())
+                self.assertFalse((self.root / 'paused').exists())
+                command.assert_not_called()
+
+    def test_network_timeout_cannot_shorten_incident_quiet_period(self):
+        (self.root / health.UNIT).mkdir()
+        with patch.object(health, 'safety', return_value=None) as safety, \
+                patch.object(health, 'windows', return_value=None), \
+                patch.object(health, 'run') as command, \
+                patch.object(health, 'has_worker', return_value=False):
+            health.GUARD.write_text(json.dumps(incident(100)))
+            with patch.object(health.time, 'time', return_value=101):
+                health.monitor()
+            for t in range(115, 566, 15):
+                safety.side_effect = subprocess.TimeoutExpired(health.NFT, 4) if t == 250 else None
+                self.tick(t)
+                if t < 565:
+                    self.assertFalse(health.READY.exists())
+                if t == 310:
+                    state = json.loads((self.root / 'samples.json').read_text())
+                    self.assertEqual(state['gate']['returns'], [])
+            self.assertTrue(health.READY.is_file())
+            self.assertNotIn(['systemctl', 'stop', '--no-block', health.UNIT],
+                             [call.args[0] for call in command.call_args_list])
+            self.assertIn(['/usr/bin/python3', '-ISB', '/usr/local/libexec/telo-targeted-db.py', '--check'],
+                          [call.args[0] for call in command.call_args_list])
+
+    def test_timeout_during_final_network_recheck_and_real_fault(self):
+        with patch.object(health, 'safety', return_value=None) as check, \
+                patch.object(health, 'windows', return_value=None), patch.object(health, 'run'):
+            self.tick(100, queue=1)
+            self.tick(115)
+            check.side_effect = [None, subprocess.TimeoutExpired(health.NFT, 4)]
+            self.tick(130)
+            gate = json.loads((self.root / 'samples.json').read_text())['gate']
+            self.assertEqual((gate['need'], gate['good'], gate['returns']), (4, 0, []))
+            self.assertFalse(health.READY.exists())
+            check.side_effect = None
+            check.return_value = 'isolation'
+            self.tick(145)
+            self.assertEqual((self.root / 'blocked').read_text().strip(), 'isolation')
+
+    def test_only_known_timeouts_can_pause(self):
+        for cmd, pressure, reason in [(health.NFT, 'tvk-5xx', 'tvk-5xx'),
+                                      (['unknown'], None, 'monitor-TimeoutExpired')]:
+            with self.subTest(cmd=cmd), patch.object(health, 'windows', return_value=pressure), \
+                    patch.object(health, 'safety', side_effect=subprocess.TimeoutExpired(cmd, 4)):
+                blocked = self.root / 'blocked'
+                blocked.unlink(missing_ok=True)
+                self.tick(100)
+                self.assertEqual(blocked.read_text().strip(), reason)
+                self.assertFalse(health.READY.exists())
 
     def test_hard_failure_during_pause_and_operator_stop(self):
         with patch.object(health,'safety',return_value=None), patch.object(health,'windows',return_value=None), \
