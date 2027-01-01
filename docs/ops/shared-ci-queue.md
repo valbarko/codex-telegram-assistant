@@ -280,6 +280,15 @@ outside the lock, without occupying a slot. Running jobs can finish.
   the guard confirmed the HTTP incident in that window or on its closing
   tick. On December 29 the two 4/154 and 4/283 bursts were catalog images.
   Keep both cases and simultaneous ordinary errors in the regression suite.
+* A four-second subprocess timeout reading the targeted network policy
+  or checking private MySQL during recovery keeps the listener connected
+  and pauses admission. The journal identifies which probe timed out.
+  Recovery requires four new consecutive healthy observations, then another
+  successful private DB check and isolation check. A timeout restarts any
+  longer incident quiet interval and spends no return. Persistent timeouts
+  keep the gate closed and trigger the existing five-minute alert.
+  The timer never clears an existing `blocked` file, including a legacy
+  `monitor-TimeoutExpired` with no recorded probe identity.
 * Invalid or stale observations, internal or mixed incidents, database
   failures, lost network isolation, low memory, OOM or a counter reset
   within a boot, latency regression and sibling bursts disable admission
